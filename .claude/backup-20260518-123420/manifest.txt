@@ -1,0 +1,6 @@
+Backup created: Mon May 18 12:34:20 MSK 2026
+Mode: migrate
+Project type: code
+Content type: 
+Files backed up:
+  (none — fresh install)
