@@ -92,8 +92,11 @@ export async function registerExportRoutes(app: FastifyInstance) {
           customFieldValueIds: cfValueArr,
         });
         createdIds.push(created.id);
+        app.log.info({ allureId: created.id, externalId: tc.externalId }, "allure: testcase created");
       } catch (err) {
-        errors.push({ testCaseId: tc.externalId, message: (err as Error).message });
+        const message = (err as Error).message;
+        errors.push({ testCaseId: tc.externalId, message });
+        app.log.error({ externalId: tc.externalId, err: message }, "allure: testcase failed");
       }
     }
 
@@ -104,6 +107,7 @@ export async function registerExportRoutes(app: FastifyInstance) {
       createdIds,
       errors: errors.length ? errors : undefined,
     };
+    app.log.info({ exported: createdIds.length, errors: errors.length, createdIds }, "allure: export done");
     return resp;
   });
 }

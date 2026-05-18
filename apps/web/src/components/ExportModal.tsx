@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { CloseIcon, ExportIcon, InfoIcon } from "../icons";
 import { Combobox } from "./Combobox";
+import { useAppStore } from "../store/useAppStore";
 
 interface Props {
   jobId: string;
@@ -33,17 +34,37 @@ export function ExportModal({ jobId, testCaseIds, onClose }: Props) {
     page.trim() &&
     feature.trim();
 
+  const showToast = useAppStore((s) => s.showToast);
+
   async function doExport() {
     setLoading(true);
     try {
-      await api.exportAllure({
+      const resp = await api.exportAllure({
         jobId,
         testCaseIds,
         component: component.trim(),
         page: page.trim(),
         feature: feature.trim(),
       });
+      const errorCount = resp.errors?.length ?? 0;
+      if (resp.mocked) {
+        showToast(`Экспорт (mock): ${resp.exported} тест-кейс(а/ов)`, "success");
+      } else if (resp.exported > 0 && errorCount === 0) {
+        showToast(`Экспортировано в Allure: ${resp.exported}`, "success");
+      } else if (resp.exported > 0 && errorCount > 0) {
+        const firstErr = resp.errors?.[0]?.message ?? "unknown";
+        showToast(
+          `Экспорт частично: ${resp.exported} ок, ${errorCount} с ошибкой. Первая: ${firstErr.slice(0, 200)}`,
+          "error",
+        );
+      } else {
+        const firstErr = resp.errors?.[0]?.message ?? "ничего не создано";
+        showToast(`Экспорт не удался: ${firstErr.slice(0, 300)}`, "error");
+      }
+      if (errorCount > 0) console.error("Allure export errors:", resp.errors);
       onClose();
+    } catch (err) {
+      showToast(`Ошибка экспорта: ${(err as Error).message}`, "error");
     } finally {
       setLoading(false);
     }
