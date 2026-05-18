@@ -7,9 +7,14 @@ export interface ModelCapabilities {
   vision: boolean;
 }
 
+/**
+ * Note: aitunnel.ru proxies many providers but currently does NOT pass through
+ * `response_format: json_schema` (returns 400). So we never use jsonSchema here
+ * — strict JSON shape is enforced via system-prompt instruction + jsonrepair.
+ */
 const CAPS: Record<string, ModelCapabilities> = {
-  "gpt-4o": { jsonSchema: true, jsonObject: true, vision: true },
-  "gpt-4o-mini": { jsonSchema: true, jsonObject: true, vision: true },
+  "gpt-4o": { jsonSchema: false, jsonObject: true, vision: true },
+  "gpt-4o-mini": { jsonSchema: false, jsonObject: true, vision: true },
   "gpt-4-turbo": { jsonSchema: false, jsonObject: true, vision: true },
   "claude-3.5-sonnet": { jsonSchema: false, jsonObject: false, vision: true },
   "claude-3-opus": { jsonSchema: false, jsonObject: false, vision: true },

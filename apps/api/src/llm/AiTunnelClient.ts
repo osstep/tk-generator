@@ -1,4 +1,4 @@
-import OpenAI from "openai";
+import OpenAI, { APIError } from "openai";
 import { jsonrepair } from "jsonrepair";
 import { zodToJsonSchema } from "./zodToJsonSchema.js";
 import { capabilitiesFor } from "./models.js";
@@ -44,13 +44,24 @@ export class AiTunnelClient implements LLMClient {
       response_format = { type: "json_object" };
     }
 
-    const completion = await this.openai.chat.completions.create({
-      model,
-      messages: messages as OpenAI.Chat.Completions.ChatCompletionMessageParam[],
-      max_tokens: maxTokens,
-      temperature: opts.temperature ?? 0.3,
-      ...(response_format ? { response_format } : {}),
-    });
+    let completion: OpenAI.Chat.Completions.ChatCompletion;
+    try {
+      completion = await this.openai.chat.completions.create({
+        model,
+        messages: messages as OpenAI.Chat.Completions.ChatCompletionMessageParam[],
+        max_tokens: maxTokens,
+        temperature: opts.temperature ?? 0.3,
+        ...(response_format ? { response_format } : {}),
+      });
+    } catch (err) {
+      if (err instanceof APIError) {
+        const body = JSON.stringify(err.error ?? null);
+        throw new Error(
+          `LLM ${err.status} ${err.code ?? ""}: ${err.message} | body=${body}`,
+        );
+      }
+      throw err;
+    }
 
     const raw = completion.choices[0]?.message?.content ?? "";
     const text = stripCodeFence(raw);

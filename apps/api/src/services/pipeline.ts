@@ -1,5 +1,8 @@
 import type { PrismaClient } from "@prisma/client";
+import { z } from "zod";
 import { TestCaseListSchema, type GenerateRequest, type TestCase } from "@tk/shared";
+
+const TestCaseEnvelopeSchema = z.object({ test_cases: TestCaseListSchema });
 import type { Config } from "../config.js";
 import type { LLMClient } from "../llm/LLMClient.js";
 import { buildGeneratePrompt } from "../llm/prompts/v1/generate.js";
@@ -82,13 +85,14 @@ export async function runPipeline(
         confluenceMarkdown,
         figmaImages,
       });
-      cases = await llm.generateStructured({
-        schema: TestCaseListSchema,
-        schemaName: "TestCaseList",
+      const envelope = await llm.generateStructured({
+        schema: TestCaseEnvelopeSchema,
+        schemaName: "TestCaseEnvelope",
         messages,
         model: config.LLM_MODEL,
         maxTokens: config.LLM_MAX_TOKENS,
       });
+      cases = envelope.test_cases;
     }
 
     await updateStatus(prisma, jobId, "persisting");
