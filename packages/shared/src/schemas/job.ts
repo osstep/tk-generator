@@ -25,6 +25,20 @@ export const JobSchema = z.object({
 });
 export type Job = z.infer<typeof JobSchema>;
 
+export const JobSummarySchema = z.object({
+  id: z.string().uuid(),
+  status: JobStatusSchema,
+  jiraUrl: z.string().url(),
+  jiraKey: z.string().nullable(),
+  confluenceUrl: z.string().url().nullable().optional(),
+  figmaUrl: z.string().url().nullable().optional(),
+  caseCount: z.number().int().nonnegative(),
+  error: z.string().nullable().optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type JobSummary = z.infer<typeof JobSummarySchema>;
+
 export const ProgressEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("status"), status: JobStatusSchema }),
   z.object({ type: z.literal("log"), message: z.string() }),

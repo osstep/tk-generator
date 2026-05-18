@@ -2,7 +2,38 @@ import type { FastifyInstance } from "fastify";
 import type { ProgressEvent } from "@tk/shared";
 import { getJobChannel } from "../services/jobRegistry.js";
 
+function jiraKeyFromUrl(url: string): string | null {
+  const m = url.match(/([A-Z]+-\d+)/);
+  return m ? (m[1] ?? null) : null;
+}
+
 export async function registerJobsRoutes(app: FastifyInstance) {
+  app.get("/api/jobs", async () => {
+    const jobs = await app.prisma.job.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 100,
+      include: { _count: { select: { testCases: true } } },
+    });
+    return jobs.map((j) => ({
+      id: j.id,
+      status: j.status,
+      jiraUrl: j.jiraUrl,
+      jiraKey: jiraKeyFromUrl(j.jiraUrl),
+      confluenceUrl: j.confluenceUrl,
+      figmaUrl: j.figmaUrl,
+      caseCount: j._count.testCases,
+      error: j.error,
+      createdAt: j.createdAt.toISOString(),
+      updatedAt: j.updatedAt.toISOString(),
+    }));
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/jobs/:id", async (req, reply) => {
+    const deleted = await app.prisma.job.deleteMany({ where: { id: req.params.id } });
+    if (deleted.count === 0) return reply.code(404).send({ error: "Job not found" });
+    return { ok: true };
+  });
+
   app.get<{ Params: { id: string } }>("/api/jobs/:id", async (req, reply) => {
     const job = await app.prisma.job.findUnique({
       where: { id: req.params.id },

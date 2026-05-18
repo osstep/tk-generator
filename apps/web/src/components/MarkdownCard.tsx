@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Priority, TestCase } from "@tk/shared";
 import { cardToMarkdown } from "../lib/markdown";
+import { TrashIcon } from "../icons";
+import { useAppStore } from "../store/useAppStore";
 
 const PRIORITY_LABEL: Record<Priority, string> = {
   Highest: "highest_priority",
@@ -27,8 +29,8 @@ interface Props {
 export function MarkdownCard({ tc, index, jiraId, onChange }: Props) {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const [value, setValue] = useState(() => cardToMarkdown(tc, jiraId));
+  const removeCase = useAppStore((s) => s.removeCase);
 
-  // Resize textarea to fit content.
   const autosize = () => {
     const ta = taRef.current;
     if (!ta) return;
@@ -48,7 +50,17 @@ export function MarkdownCard({ tc, index, jiraId, onChange }: Props) {
           <div className="card-markdown-id">{tc.id}</div>
           <span className="md-badge">Markdown-редактор</span>
         </div>
-        <span className={`badge ${cls}`}>{label}</span>
+        <div className="card-actions">
+          <span className={`badge ${cls}`}>{label}</span>
+          <button
+            type="button"
+            className="icon-btn icon-btn-danger"
+            title="Удалить тест-кейс"
+            onClick={() => void removeCase(index)}
+          >
+            <TrashIcon size={12} />
+          </button>
+        </div>
       </div>
       <textarea
         ref={taRef}

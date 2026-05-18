@@ -2,6 +2,7 @@ import type {
   GenerateRequest,
   GenerateResponse,
   Job,
+  JobSummary,
   ProgressEvent,
   TestCase,
   AllureExportRequest,
@@ -9,10 +10,11 @@ import type {
 } from "@tk/shared";
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    ...init,
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
-  });
+  const headers = new Headers(init?.headers);
+  if (init?.body != null && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const res = await fetch(url, { ...init, headers });
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`${res.status}: ${text}`);
@@ -31,10 +33,21 @@ export const api = {
   getJob(jobId: string): Promise<Job> {
     return request<Job>(`/api/jobs/${jobId}`);
   },
+  listJobs(): Promise<JobSummary[]> {
+    return request<JobSummary[]>(`/api/jobs`);
+  },
+  deleteJob(jobId: string): Promise<{ ok: true }> {
+    return request<{ ok: true }>(`/api/jobs/${jobId}`, { method: "DELETE" });
+  },
   updateTestCase(externalId: string, tc: TestCase): Promise<{ ok: true }> {
     return request<{ ok: true }>(`/api/test-cases/${encodeURIComponent(externalId)}`, {
       method: "PUT",
       body: JSON.stringify(tc),
+    });
+  },
+  deleteTestCase(externalId: string): Promise<{ ok: true }> {
+    return request<{ ok: true }>(`/api/test-cases/${encodeURIComponent(externalId)}`, {
+      method: "DELETE",
     });
   },
   exportAllure(body: AllureExportRequest): Promise<AllureExportResponse> {

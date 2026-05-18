@@ -1,4 +1,9 @@
+import { useState } from "react";
 import type { Priority, TestCase } from "@tk/shared";
+import { CheckIcon, CopyIcon } from "../icons";
+import { cardToMarkdown } from "../lib/markdown";
+import { copyToClipboard } from "../lib/clipboard";
+import { useAppStore } from "../store/useAppStore";
 
 const PRIORITY_LABEL: Record<Priority, string> = {
   Highest: "highest_priority",
@@ -26,12 +31,37 @@ export function TestCaseCard({ tc, index, jiraId }: Props) {
   const label = PRIORITY_LABEL[tc.priority];
   const cls = PRIORITY_CLASS[tc.priority];
   const animationDelay = `${index * 0.08}s`;
+  const showToast = useAppStore((s) => s.showToast);
+  const [copied, setCopied] = useState(false);
+
+  async function copy() {
+    const md = cardToMarkdown(tc, jiraId);
+    const ok = await copyToClipboard(md);
+    if (ok) {
+      setCopied(true);
+      showToast("Тест-кейс скопирован");
+      window.setTimeout(() => setCopied(false), 1500);
+    } else {
+      showToast("Не удалось скопировать", "error");
+    }
+  }
+
   return (
     <div className="card" style={{ animationDelay }}>
       <div className="card-inner">
         <div className="card-header">
           <div className="card-id">{tc.id}</div>
-          <span className={`badge ${cls}`}>{label}</span>
+          <div className="card-actions">
+            <span className={`badge ${cls}`}>{label}</span>
+            <button
+              type="button"
+              className={"icon-btn" + (copied ? " icon-btn-success" : "")}
+              title="Скопировать тест-кейс в markdown"
+              onClick={() => void copy()}
+            >
+              {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+            </button>
+          </div>
         </div>
         <div className="card-body">
           <div className="card-title">
