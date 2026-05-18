@@ -19,6 +19,7 @@ export async function registerExportRoutes(app: FastifyInstance) {
     const body = parsed.data;
 
     const client = getAllureClient();
+    if (client) client.debugLog = (obj, msg) => app.log.info(obj, msg);
     if (!client) {
       await new Promise((r) => setTimeout(r, 1500));
       const resp: AllureExportResponse = {

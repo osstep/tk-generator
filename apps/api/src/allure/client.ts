@@ -60,6 +60,7 @@ export class AllureClient {
   // Allure dashboards historically accept either "Api-Token <t>" or "Bearer <t>".
   // We probe once and cache the working scheme to avoid double-auth on every request.
   private authScheme: "Api-Token" | "Bearer" | null = null;
+  public debugLog: ((obj: object, msg: string) => void) | null = null;
 
   constructor(opts: AllureClientOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
@@ -177,14 +178,16 @@ export class AllureClient {
     const createBody: Record<string, unknown> = {
       projectId: this.projectId,
       name: input.name,
-      description: input.description,
-      automated: false,
-      customFields: input.customFieldValueIds.map((id) => ({ id })),
     };
+    if (input.description) createBody.description = input.description;
+    if (input.customFieldValueIds.length > 0) {
+      createBody.customFields = input.customFieldValueIds.map((id) => ({ id }));
+    }
     if (input.builtin?.epic != null) createBody.epic = { id: input.builtin.epic };
     if (input.builtin?.feature != null) createBody.feature = { id: input.builtin.feature };
     if (input.builtin?.story != null) createBody.story = { id: input.builtin.story };
     if (input.builtin?.layer != null) createBody.layer = { id: input.builtin.layer };
+    this.debugLog?.({ url: `${this.baseUrl}/api/rs/testcase`, body: createBody }, "allure: POST /testcase body");
     const created = await this.request<{ id: number }>(`/testcase`, {
       method: "POST",
       body: JSON.stringify(createBody),
