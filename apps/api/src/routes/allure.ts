@@ -14,7 +14,8 @@ export async function registerAllureRoutes(app: FastifyInstance) {
         return reply.code(400).send({ error: "field must be component|page|feature" });
       }
       const field = fieldParse.data;
-      const q = (req.query.q ?? "").trim();
+      // Cap the query length — Allure proxies (nginx) reject URIs over ~8KB with 414.
+      const q = (req.query.q ?? "").trim().slice(0, 200);
 
       const cfId = await resolveCfId(client, field);
       // Allure's `search` query param is unreliable across versions; fetch a wide page and filter locally.

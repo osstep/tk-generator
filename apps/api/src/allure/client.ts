@@ -42,6 +42,10 @@ export interface CreateTestCaseInput {
   name: string;
   description?: string;
   steps: Array<{ name: string; expectedResult?: string }>;
+  // Built-in Allure tags — when set, routed to dedicated top-level fields
+  // (Allure rejects builtin CFs sent inside customFields[]).
+  builtin?: { epic?: number; feature?: number; story?: number; layer?: number };
+  // True user-defined CF values — go into customFields[].
   customFieldValueIds: number[];
 }
 
@@ -170,13 +174,17 @@ export class AllureClient {
   async createTestCase(input: CreateTestCaseInput): Promise<{ id: number }> {
     // Allure TestOps rejects inline scenario in POST /testcase on some versions (500).
     // Create the bare test case first, then upload scenario steps via PUT /testcase/{id}/scenario.
-    const createBody = {
+    const createBody: Record<string, unknown> = {
       projectId: this.projectId,
       name: input.name,
       description: input.description,
       automated: false,
       customFields: input.customFieldValueIds.map((id) => ({ id })),
     };
+    if (input.builtin?.epic != null) createBody.epic = { id: input.builtin.epic };
+    if (input.builtin?.feature != null) createBody.feature = { id: input.builtin.feature };
+    if (input.builtin?.story != null) createBody.story = { id: input.builtin.story };
+    if (input.builtin?.layer != null) createBody.layer = { id: input.builtin.layer };
     const created = await this.request<{ id: number }>(`/testcase`, {
       method: "POST",
       body: JSON.stringify(createBody),

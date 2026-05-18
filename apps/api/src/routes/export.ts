@@ -63,7 +63,22 @@ export async function registerExportRoutes(app: FastifyInstance) {
       return resp;
     }
 
-    const cfValueArr = [cfValueIds.component!, cfValueIds.page!, cfValueIds.feature!];
+    // Allure has built-in tags (epic/feature/story/layer) — these are sent as
+    // top-level fields, not in customFields[]. Route values based on the CF name
+    // configured in env (ALLURE_CF_FEATURE / _COMPONENT / _PAGE).
+    const builtinNames = new Set(["epic", "feature", "story", "layer"]);
+    const builtin: { feature?: number; epic?: number; story?: number; layer?: number } = {};
+    const cfValueArr: number[] = [];
+    const cfNames = client.cfNameMap;
+    for (const field of ["component", "page", "feature"] as AllureCfField[]) {
+      const valueId = cfValueIds[field]!;
+      const cfName = cfNames[field].toLowerCase();
+      if (builtinNames.has(cfName)) {
+        builtin[cfName as keyof typeof builtin] = valueId;
+      } else {
+        cfValueArr.push(valueId);
+      }
+    }
 
     if (body.dryRun) {
       const resp: AllureExportResponse = {
@@ -90,6 +105,7 @@ export async function registerExportRoutes(app: FastifyInstance) {
             expectedResult: s.expected ?? undefined,
           })),
           customFieldValueIds: cfValueArr,
+          builtin,
         });
         createdIds.push(created.id);
         app.log.info({ allureId: created.id, externalId: tc.externalId }, "allure: testcase created");
