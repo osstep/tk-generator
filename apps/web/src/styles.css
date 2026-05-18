@@ -114,6 +114,42 @@ input[type="text"]:disabled { color: var(--text-4); cursor: not-allowed; }
 .input-clear.visible { display: flex; animation: fadeInClear .15s ease forwards; }
 @keyframes fadeInClear { from { opacity: 0; } to { opacity: 1; } }
 
+/* Combobox */
+.combobox { position: relative; }
+.combobox-pop {
+  position: absolute;
+  top: calc(100% + 4px); left: 0; right: 0;
+  z-index: 20;
+  background: var(--surface);
+  border: 1px solid var(--border-2);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgba(15, 22, 35, .08);
+  max-height: 220px; overflow-y: auto;
+  padding: 4px;
+}
+.combobox-item {
+  display: block; width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border: none; background: transparent;
+  border-radius: 6px;
+  font-size: 13px; color: var(--text-1);
+  cursor: pointer;
+  font-family: inherit;
+}
+.combobox-item.active, .combobox-item:hover { background: var(--accent-light); color: var(--accent); }
+.combobox-status {
+  padding: 8px 10px; font-size: 12px; color: var(--text-3);
+}
+.combobox-warning {
+  margin-top: 4px;
+  font-size: 11.5px; color: #B45309;
+  background: #FEF3C7;
+  border: 1px solid #FDE68A;
+  padding: 6px 9px;
+  border-radius: 6px;
+}
+
 /* Hint */
 .area-hint {
   margin-top: auto;

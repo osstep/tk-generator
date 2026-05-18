@@ -23,6 +23,13 @@ const ConfigSchema = z.object({
 
   FIGMA_TOKEN: z.string().optional(),
   FIGMA_MAX_WIDTH: z.coerce.number().int().positive().default(2048),
+
+  ALLURE_BASE_URL: z.string().url().optional(),
+  ALLURE_TOKEN: z.string().optional(),
+  ALLURE_PROJECT_ID: z.coerce.number().int().positive().optional(),
+  ALLURE_CF_COMPONENT: z.string().default("Component"),
+  ALLURE_CF_PAGE: z.string().default("Page"),
+  ALLURE_CF_FEATURE: z.string().default("Feature"),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;

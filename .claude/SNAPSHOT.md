@@ -2,8 +2,8 @@
 
 ## Текущее состояние
 
-**Статус:** MVP работает end-to-end на реальных Jira + Figma + LLM. История, редактирование, копирование, удаление, тосты — закрыты.
-**Последнее обновление:** 2026-05-18T11:06:00Z
+**Статус:** MVP работает end-to-end. Allure TestOps экспорт реальный (с fallback на mock без env). CF-комбобоксы (Component/Page/Feature) подтягивают валидные значения из Allure API.
+**Последнее обновление:** 2026-05-18T12:00:00Z
 
 ## Архитектура
 
@@ -23,7 +23,8 @@
 - `DELETE /api/jobs/:id` — каскадно удаляет job + кейсы.
 - `PUT /api/test-cases/:externalId` — сохранить отредактированный кейс.
 - `DELETE /api/test-cases/:externalId` — удалить кейс.
-- `POST /api/export/allure` — **mock** (заглушка с задержкой 1.5с).
+- `POST /api/export/allure` — реальный экспорт через Allure TestOps REST (создание test cases с CF). Если `ALLURE_*` env не заданы — mock-fallback (sleep 1.5с, `mocked:true`).
+- `GET /api/allure/cf-values?field=component|page|feature&q=...` — прокси к Allure CF values для combobox-автокомплита. 503 при отсутствии конфигурации.
 - `GET /api/health` — `{ok:true}`.
 
 ### Pipeline (apps/api/src/services/pipeline.ts)
@@ -58,7 +59,9 @@
 
 ## Известные ограничения / технический долг
 
-- Allure-экспорт — mock, реальный API не подключён.
+- Allure-клиент: shape ответов `/cf`, `/cfv`, `/testcase` отличается между версиями Allure TestOps — при первом подключении возможна подстройка маппинга (клиент бросает ошибку с raw-фрагментом для отладки). CF-list кеш in-memory 5 мин; auth-probe (Api-Token → Bearer) один раз на инстанс.
+- `findCfValueByName` ищет в первой странице (size=50) — для CF с тысячами значений возможны промахи.
+- UI не различает реальный экспорт от mock (оба отдают `ok:true`).
 - Confluence не прогонялся на реальной странице (только smoke).
 - Нет unit-тестов (vitest установлен, тесты не написаны: `markdown` round-trip, `parseJiraKey`, `adfToText`, `parseFigmaUrl`, `AiTunnelClient`).
 - ESLint/Biome не настроены, `lint`-скрипты пустые.
@@ -80,8 +83,8 @@ pnpm dev           # параллельно поднимает api (:3000) и we
 
 ## Следующие шаги
 
-1. Реальный Allure TestOps API (mock убрать, подключить токен и эндпоинт `POST /test-cases`).
-2. Unit-тесты на: `lib/markdown` round-trip, `parseJiraKey`, `adfToText`, `parseFigmaUrl`, `AiTunnelClient.generateStructured` (с замоканным OpenAI SDK).
+1. Smoke реального Allure-экспорта на боевом проекте: проверить shape `/cf`, `/cfv`, `/testcase`, подкрутить маппинг при необходимости.
+2. Unit-тесты на: `lib/markdown` round-trip, `parseJiraKey`, `adfToText`, `parseFigmaUrl`, `AiTunnelClient.generateStructured`, `AllureClient` (с замоканным fetch).
 3. Confluence smoke на реальной странице.
 4. Кеш Figma PNG в Postgres (сейчас перерендер при каждом запросе).
 5. Версионирование промптов (`prompts/v2/...`) под другие модели.

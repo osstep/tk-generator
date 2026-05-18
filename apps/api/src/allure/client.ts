@@ -1,0 +1,197 @@
+import { loadConfig } from "../config.js";
+
+interface SpringPage<T> {
+  content: T[];
+  totalElements?: number;
+}
+
+interface RawCustomField {
+  id: number;
+  name: string;
+  valueType?: string;
+}
+
+interface RawCfValue {
+  id: number;
+  name: string;
+  customFieldId?: number;
+}
+
+export interface AllureClientOptions {
+  baseUrl: string;
+  token: string;
+  projectId: number;
+  cfNames: { component: string; page: string; feature: string };
+}
+
+export interface CreateTestCaseInput {
+  name: string;
+  description?: string;
+  steps: Array<{ name: string; expectedResult?: string }>;
+  customFieldValueIds: number[];
+}
+
+const CF_LIST_TTL_MS = 5 * 60 * 1000;
+
+export class AllureClient {
+  private readonly baseUrl: string;
+  private readonly projectId: number;
+  private readonly token: string;
+  private readonly cfNames: AllureClientOptions["cfNames"];
+  private cfCache: { fields: RawCustomField[]; at: number } | null = null;
+  // Allure dashboards historically accept either "Api-Token <t>" or "Bearer <t>".
+  // We probe once and cache the working scheme to avoid double-auth on every request.
+  private authScheme: "Api-Token" | "Bearer" | null = null;
+
+  constructor(opts: AllureClientOptions) {
+    this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
+    this.token = opts.token;
+    this.projectId = opts.projectId;
+    this.cfNames = opts.cfNames;
+  }
+
+  get projectIdValue() {
+    return this.projectId;
+  }
+
+  get cfNameMap() {
+    return this.cfNames;
+  }
+
+  private async request<T>(path: string, init?: RequestInit): Promise<T> {
+    const url = `${this.baseUrl}/api/rs${path}`;
+    if (this.authScheme) {
+      return this.doRequest<T>(url, this.authScheme, init);
+    }
+    try {
+      const res = await this.doRequest<T>(url, "Api-Token", init);
+      this.authScheme = "Api-Token";
+      return res;
+    } catch (err) {
+      if (!(err instanceof AllureHttpError) || err.status !== 401) throw err;
+      const res = await this.doRequest<T>(url, "Bearer", init);
+      this.authScheme = "Bearer";
+      return res;
+    }
+  }
+
+  private async doRequest<T>(
+    url: string,
+    scheme: "Api-Token" | "Bearer",
+    init?: RequestInit,
+  ): Promise<T> {
+    const headers = new Headers(init?.headers);
+    headers.set("Authorization", `${scheme} ${this.token}`);
+    headers.set("Accept", "application/json");
+    if (init?.body && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
+    const res = await fetch(url, { ...init, headers });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new AllureHttpError(res.status, `Allure ${res.status} ${res.statusText} on ${url}: ${text.slice(0, 500)}`);
+    }
+    return (await res.json()) as T;
+  }
+
+  async listCustomFields(): Promise<RawCustomField[]> {
+    const now = Date.now();
+    if (this.cfCache && now - this.cfCache.at < CF_LIST_TTL_MS) {
+      return this.cfCache.fields;
+    }
+    const page = await this.request<SpringPage<RawCustomField>>(
+      `/cf?projectId=${this.projectId}&page=0&size=200`,
+    );
+    if (!page || !Array.isArray(page.content)) {
+      throw new Error(`Allure CF list: unexpected shape ${JSON.stringify(page).slice(0, 300)}`);
+    }
+    this.cfCache = { fields: page.content, at: now };
+    return page.content;
+  }
+
+  async resolveCustomFieldId(name: string): Promise<number> {
+    const fields = await this.listCustomFields();
+    const lower = name.toLowerCase();
+    const match = fields.find((f) => f.name.toLowerCase() === lower);
+    if (!match) {
+      const known = fields.map((f) => f.name).join(", ") || "<none>";
+      throw new Error(
+        `Allure Custom Field "${name}" not found in project ${this.projectId}. Check ALLURE_CF_* env. Known: ${known}`,
+      );
+    }
+    return match.id;
+  }
+
+  async searchCfValues(cfId: number, query: string, limit = 30): Promise<{ id: number; name: string }[]> {
+    const params = new URLSearchParams({
+      customFieldId: String(cfId),
+      projectId: String(this.projectId),
+      page: "0",
+      size: String(limit),
+    });
+    if (query) params.set("search", query);
+    const page = await this.request<SpringPage<RawCfValue>>(`/cfv?${params.toString()}`);
+    if (!page || !Array.isArray(page.content)) {
+      throw new Error(`Allure CF values: unexpected shape ${JSON.stringify(page).slice(0, 300)}`);
+    }
+    return page.content.map((v) => ({ id: v.id, name: v.name }));
+  }
+
+  async findCfValueByName(cfId: number, name: string): Promise<{ id: number; name: string } | null> {
+    const candidates = await this.searchCfValues(cfId, name, 50);
+    const lower = name.toLowerCase();
+    return candidates.find((c) => c.name.toLowerCase() === lower) ?? null;
+  }
+
+  async createTestCase(input: CreateTestCaseInput): Promise<{ id: number }> {
+    const body = {
+      projectId: this.projectId,
+      name: input.name,
+      description: input.description,
+      scenario: {
+        steps: input.steps.map((s) => ({
+          name: s.name,
+          expectedResult: s.expectedResult,
+        })),
+      },
+      customFields: input.customFieldValueIds.map((id) => ({ id })),
+    };
+    const created = await this.request<{ id: number }>(`/testcase`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    if (typeof created?.id !== "number") {
+      throw new Error(`Allure create test case: missing id in response ${JSON.stringify(created).slice(0, 300)}`);
+    }
+    return { id: created.id };
+  }
+}
+
+export class AllureHttpError extends Error {
+  constructor(public readonly status: number, message: string) {
+    super(message);
+    this.name = "AllureHttpError";
+  }
+}
+
+let cachedClient: AllureClient | null | undefined;
+
+export function getAllureClient(): AllureClient | null {
+  if (cachedClient !== undefined) return cachedClient;
+  const cfg = loadConfig();
+  if (!cfg.ALLURE_BASE_URL || !cfg.ALLURE_TOKEN || !cfg.ALLURE_PROJECT_ID) {
+    cachedClient = null;
+    return null;
+  }
+  cachedClient = new AllureClient({
+    baseUrl: cfg.ALLURE_BASE_URL,
+    token: cfg.ALLURE_TOKEN,
+    projectId: cfg.ALLURE_PROJECT_ID,
+    cfNames: {
+      component: cfg.ALLURE_CF_COMPONENT,
+      page: cfg.ALLURE_CF_PAGE,
+      feature: cfg.ALLURE_CF_FEATURE,
+    },
+  });
+  return cachedClient;
+}

@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { CloseIcon, ExportIcon, InfoIcon } from "../icons";
-import { TextField } from "./TextField";
+import { Combobox } from "./Combobox";
 
 interface Props {
   jobId: string;
@@ -14,6 +14,10 @@ export function ExportModal({ jobId, testCaseIds, onClose }: Props) {
   const [page, setPage] = useState("");
   const [feature, setFeature] = useState("");
   const [loading, setLoading] = useState(false);
+
+  const fetchComponent = useCallback((q: string) => api.allureCfValues("component", q), []);
+  const fetchPage = useCallback((q: string) => api.allureCfValues("page", q), []);
+  const fetchFeature = useCallback((q: string) => api.allureCfValues("feature", q), []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -72,29 +76,32 @@ export function ExportModal({ jobId, testCaseIds, onClose }: Props) {
           </button>
         </div>
         <div className="modal-body">
-          <TextField
+          <Combobox
             label="Component"
             required
             placeholder="Название компонента в Allure TestOps"
             value={component}
             disabled={loading}
             onChange={setComponent}
+            fetchOptions={fetchComponent}
           />
-          <TextField
+          <Combobox
             label="Page"
             required
             placeholder="Название страницы в Allure TestOps"
             value={page}
             disabled={loading}
             onChange={setPage}
+            fetchOptions={fetchPage}
           />
-          <TextField
+          <Combobox
             label="Feature"
             required
             placeholder="Название функциональности в Allure TestOps"
             value={feature}
             disabled={loading}
             onChange={setFeature}
+            fetchOptions={fetchFeature}
           />
 
           <div className="modal-hint">

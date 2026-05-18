@@ -8,6 +8,7 @@ import { registerGenerateRoute } from "./routes/generate.js";
 import { registerJobsRoutes } from "./routes/jobs.js";
 import { registerTestCaseRoutes } from "./routes/testCases.js";
 import { registerExportRoutes } from "./routes/export.js";
+import { registerAllureRoutes } from "./routes/allure.js";
 
 async function main() {
   const config = loadConfig();
@@ -30,6 +31,7 @@ async function main() {
   await registerJobsRoutes(app);
   await registerTestCaseRoutes(app);
   await registerExportRoutes(app);
+  await registerAllureRoutes(app);
 
   try {
     await app.listen({ port: config.PORT, host: "0.0.0.0" });

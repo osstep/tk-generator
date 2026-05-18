@@ -1,0 +1,30 @@
+import type { FastifyInstance } from "fastify";
+import { AllureCfFieldSchema, type AllureCfValue, type AllureCfField } from "@tk/shared";
+import { getAllureClient, type AllureClient } from "../allure/client.js";
+
+export async function registerAllureRoutes(app: FastifyInstance) {
+  app.get<{ Querystring: { field?: string; q?: string } }>(
+    "/api/allure/cf-values",
+    async (req, reply) => {
+      const client = getAllureClient();
+      if (!client) return reply.code(503).send({ error: "Allure not configured" });
+
+      const fieldParse = AllureCfFieldSchema.safeParse(req.query.field);
+      if (!fieldParse.success) {
+        return reply.code(400).send({ error: "field must be component|page|feature" });
+      }
+      const field = fieldParse.data;
+      const q = (req.query.q ?? "").trim();
+
+      const cfId = await resolveCfId(client, field);
+      const values = await client.searchCfValues(cfId, q, 30);
+      const out: AllureCfValue[] = values.map((v) => ({ id: v.id, name: v.name }));
+      return out;
+    },
+  );
+}
+
+async function resolveCfId(client: AllureClient, field: AllureCfField): Promise<number> {
+  const name = client.cfNameMap[field];
+  return client.resolveCustomFieldId(name);
+}

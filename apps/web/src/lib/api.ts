@@ -7,6 +7,8 @@ import type {
   TestCase,
   AllureExportRequest,
   AllureExportResponse,
+  AllureCfValue,
+  AllureCfField,
 } from "@tk/shared";
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -49,6 +51,14 @@ export const api = {
     return request<{ ok: true }>(`/api/test-cases/${encodeURIComponent(externalId)}`, {
       method: "DELETE",
     });
+  },
+  async allureCfValues(field: AllureCfField, q: string): Promise<AllureCfValue[]> {
+    const params = new URLSearchParams({ field });
+    if (q) params.set("q", q);
+    const res = await fetch(`/api/allure/cf-values?${params.toString()}`);
+    if (res.status === 503) return [];
+    if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
+    return (await res.json()) as AllureCfValue[];
   },
   exportAllure(body: AllureExportRequest): Promise<AllureExportResponse> {
     return request<AllureExportResponse>("/api/export/allure", {
