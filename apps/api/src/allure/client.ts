@@ -218,6 +218,13 @@ export class AllureClient {
           `Allure test case ${created.id} created, but scenario upload failed: ${(err as Error).message}`,
         );
       }
+      // Migrate the legacy scenario to the new tree-based format (ProseMirror nodes),
+      // otherwise the Allure UI shows an "Upgrade to new scenario?" banner forever.
+      try {
+        await this.request<unknown>(`/testcase/${created.id}/migrate`, { method: "POST" });
+      } catch (err) {
+        this.debugLog?.({ id: created.id, err: (err as Error).message }, "allure: migrate failed (non-fatal)");
+      }
     }
 
     return { id: created.id };
