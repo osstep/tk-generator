@@ -91,7 +91,7 @@ export function Combobox(props: Props) {
   const trimmed = value.trim().toLowerCase();
   const matchesOption = options.some((o) => o.name.toLowerCase() === trimmed);
   // Warning is informational — free input is still allowed (Allure may not be configured).
-  const showWarning = touched && hasValue && !loading && options.length > 0 && !matchesOption;
+  const showWarning = touched && hasValue && !loading && !matchesOption;
 
   return (
     <div className="field" ref={wrapRef}>
