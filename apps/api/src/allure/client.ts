@@ -168,25 +168,44 @@ export class AllureClient {
   }
 
   async createTestCase(input: CreateTestCaseInput): Promise<{ id: number }> {
-    const body = {
+    // Allure TestOps rejects inline scenario in POST /testcase on some versions (500).
+    // Create the bare test case first, then upload scenario steps via PUT /testcase/{id}/scenario.
+    const createBody = {
       projectId: this.projectId,
       name: input.name,
       description: input.description,
-      scenario: {
-        steps: input.steps.map((s) => ({
-          name: s.name,
-          expectedResult: s.expectedResult,
-        })),
-      },
+      automated: false,
       customFields: input.customFieldValueIds.map((id) => ({ id })),
     };
     const created = await this.request<{ id: number }>(`/testcase`, {
       method: "POST",
-      body: JSON.stringify(body),
+      body: JSON.stringify(createBody),
     });
     if (typeof created?.id !== "number") {
       throw new Error(`Allure create test case: missing id in response ${JSON.stringify(created).slice(0, 300)}`);
     }
+
+    if (input.steps.length > 0) {
+      const scenarioBody = {
+        steps: input.steps.map((s) => ({
+          keyword: "STEP",
+          name: s.name,
+          expectedResult: s.expectedResult,
+        })),
+      };
+      try {
+        await this.request<unknown>(`/testcase/${created.id}/scenario`, {
+          method: "PUT",
+          body: JSON.stringify(scenarioBody),
+        });
+      } catch (err) {
+        // Test case was created; surface scenario failure but don't lose the id.
+        throw new Error(
+          `Allure test case ${created.id} created, but scenario upload failed: ${(err as Error).message}`,
+        );
+      }
+    }
+
     return { id: created.id };
   }
 }
