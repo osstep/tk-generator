@@ -17,8 +17,13 @@ export async function registerAllureRoutes(app: FastifyInstance) {
       const q = (req.query.q ?? "").trim();
 
       const cfId = await resolveCfId(client, field);
-      const values = await client.searchCfValues(cfId, q, 30);
-      const out: AllureCfValue[] = values.map((v) => ({ id: v.id, name: v.name }));
+      // Allure's `search` query param is unreliable across versions; fetch a wide page and filter locally.
+      const values = await client.searchCfValues(cfId, q, 200);
+      const lower = q.toLowerCase();
+      const filtered = lower
+        ? values.filter((v) => v.name.toLowerCase().includes(lower))
+        : values;
+      const out: AllureCfValue[] = filtered.slice(0, 50).map((v) => ({ id: v.id, name: v.name }));
       return out;
     },
   );

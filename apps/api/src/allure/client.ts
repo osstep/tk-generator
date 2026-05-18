@@ -5,16 +5,30 @@ interface SpringPage<T> {
   totalElements?: number;
 }
 
+// Allure returns either a bare array or a Spring Page wrapper depending on endpoint/version.
+function unwrapList<T>(raw: unknown): T[] | null {
+  if (Array.isArray(raw)) return raw as T[];
+  if (raw && typeof raw === "object" && Array.isArray((raw as SpringPage<T>).content)) {
+    return (raw as SpringPage<T>).content;
+  }
+  return null;
+}
+
+// /cf endpoint returns CF-to-project assignments. The actual customField (with its own id) is nested.
+interface RawCfAssignment {
+  id: number;
+  name?: string;
+  customField?: { id: number; name: string };
+}
+
 interface RawCustomField {
   id: number;
   name: string;
-  valueType?: string;
 }
 
 interface RawCfValue {
   id: number;
   name: string;
-  customFieldId?: number;
 }
 
 export interface AllureClientOptions {
@@ -99,14 +113,22 @@ export class AllureClient {
     if (this.cfCache && now - this.cfCache.at < CF_LIST_TTL_MS) {
       return this.cfCache.fields;
     }
-    const page = await this.request<SpringPage<RawCustomField>>(
+    const raw = await this.request<unknown>(
       `/cf?projectId=${this.projectId}&page=0&size=200`,
     );
-    if (!page || !Array.isArray(page.content)) {
-      throw new Error(`Allure CF list: unexpected shape ${JSON.stringify(page).slice(0, 300)}`);
+    const list = unwrapList<RawCfAssignment>(raw);
+    if (!list) {
+      throw new Error(`Allure CF list: unexpected shape ${JSON.stringify(raw).slice(0, 300)}`);
     }
-    this.cfCache = { fields: page.content, at: now };
-    return page.content;
+    const fields: RawCustomField[] = list
+      .map((a) => {
+        const id = a.customField?.id ?? a.id;
+        const name = a.customField?.name ?? a.name;
+        return id != null && name ? { id, name } : null;
+      })
+      .filter((x): x is RawCustomField => x !== null);
+    this.cfCache = { fields, at: now };
+    return fields;
   }
 
   async resolveCustomFieldId(name: string): Promise<number> {
@@ -130,15 +152,17 @@ export class AllureClient {
       size: String(limit),
     });
     if (query) params.set("search", query);
-    const page = await this.request<SpringPage<RawCfValue>>(`/cfv?${params.toString()}`);
-    if (!page || !Array.isArray(page.content)) {
-      throw new Error(`Allure CF values: unexpected shape ${JSON.stringify(page).slice(0, 300)}`);
+    const raw = await this.request<unknown>(`/cfv?${params.toString()}`);
+    const list = unwrapList<RawCfValue>(raw);
+    if (!list) {
+      throw new Error(`Allure CF values: unexpected shape ${JSON.stringify(raw).slice(0, 300)}`);
     }
-    return page.content.map((v) => ({ id: v.id, name: v.name }));
+    return list.map((v) => ({ id: v.id, name: v.name }));
   }
 
   async findCfValueByName(cfId: number, name: string): Promise<{ id: number; name: string } | null> {
-    const candidates = await this.searchCfValues(cfId, name, 50);
+    // Allure's `search` param is unreliable, so we pull a large page and match locally.
+    const candidates = await this.searchCfValues(cfId, "", 500);
     const lower = name.toLowerCase();
     return candidates.find((c) => c.name.toLowerCase() === lower) ?? null;
   }
