@@ -42,11 +42,9 @@ export interface CreateTestCaseInput {
   name: string;
   description?: string;
   steps: Array<{ name: string; expectedResult?: string }>;
-  // Built-in Allure tags — when set, routed to dedicated top-level fields
-  // (Allure rejects builtin CFs sent inside customFields[]).
-  builtin?: { epic?: number; feature?: number; story?: number; layer?: number };
-  // True user-defined CF values — go into customFields[].
-  customFieldValueIds: number[];
+  // {valueId, cfId} pairs — works for both system tags (Feature/Component/Story
+  // with negative cfId) and user-defined CFs. Attached via POST /testcase/{id}/cfv.
+  cfValues: Array<{ valueId: number; cfId: number }>;
 }
 
 const CF_LIST_TTL_MS = 5 * 60 * 1000;
@@ -173,21 +171,17 @@ export class AllureClient {
   }
 
   async createTestCase(input: CreateTestCaseInput): Promise<{ id: number }> {
-    // Allure TestOps rejects inline scenario in POST /testcase on some versions (500).
-    // Create the bare test case first, then upload scenario steps via PUT /testcase/{id}/scenario.
+    // Three-step creation (verified against Qameta hosted TestOps):
+    //   1) POST /testcase {projectId, name, description?} → bare test case
+    //   2) POST /testcase/{id}/cfv [{id, customField:{id}}] → attach CF values
+    //      (handles both system tags like Feature and user-defined CFs)
+    //   3) POST /testcase/{id}/scenario {steps:[{name, expectedResult}]} → steps
+    // Inline scenario / customFields in the create body are silently dropped.
     const createBody: Record<string, unknown> = {
       projectId: this.projectId,
       name: input.name,
     };
     if (input.description) createBody.description = input.description;
-    if (input.customFieldValueIds.length > 0) {
-      createBody.customFields = input.customFieldValueIds.map((id) => ({ id }));
-    }
-    if (input.builtin?.epic != null) createBody.epic = { id: input.builtin.epic };
-    if (input.builtin?.feature != null) createBody.feature = { id: input.builtin.feature };
-    if (input.builtin?.story != null) createBody.story = { id: input.builtin.story };
-    if (input.builtin?.layer != null) createBody.layer = { id: input.builtin.layer };
-    this.debugLog?.({ url: `${this.baseUrl}/api/rs/testcase`, body: createBody }, "allure: POST /testcase body");
     const created = await this.request<{ id: number }>(`/testcase`, {
       method: "POST",
       body: JSON.stringify(createBody),
@@ -196,21 +190,30 @@ export class AllureClient {
       throw new Error(`Allure create test case: missing id in response ${JSON.stringify(created).slice(0, 300)}`);
     }
 
+    const cfvPayload = input.cfValues.map((v) => ({ id: v.valueId, customField: { id: v.cfId } }));
+    if (cfvPayload.length > 0) {
+      try {
+        await this.request<unknown>(`/testcase/${created.id}/cfv`, {
+          method: "POST",
+          body: JSON.stringify(cfvPayload),
+        });
+      } catch (err) {
+        throw new Error(
+          `Allure test case ${created.id} created, but CF values failed: ${(err as Error).message}`,
+        );
+      }
+    }
+
     if (input.steps.length > 0) {
       const scenarioBody = {
-        steps: input.steps.map((s) => ({
-          keyword: "STEP",
-          name: s.name,
-          expectedResult: s.expectedResult,
-        })),
+        steps: input.steps.map((s) => ({ name: s.name, expectedResult: s.expectedResult })),
       };
       try {
         await this.request<unknown>(`/testcase/${created.id}/scenario`, {
-          method: "PUT",
+          method: "POST",
           body: JSON.stringify(scenarioBody),
         });
       } catch (err) {
-        // Test case was created; surface scenario failure but don't lose the id.
         throw new Error(
           `Allure test case ${created.id} created, but scenario upload failed: ${(err as Error).message}`,
         );
