@@ -1,5 +1,13 @@
-import "dotenv/config";
+import { config as loadDotenv } from "dotenv";
+import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
 import { z } from "zod";
+
+// Load apps/api/.env first (if present), then fall back to monorepo root .env.
+// dotenv doesn't override variables already set, so the local file wins.
+loadDotenv();
+const __filename = fileURLToPath(import.meta.url);
+loadDotenv({ path: resolve(dirname(__filename), "../../../.env") });
 
 const ConfigSchema = z.object({
   PORT: z.coerce.number().int().positive().default(3000),
