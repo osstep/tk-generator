@@ -2,8 +2,8 @@
 
 ## Текущее состояние
 
-**Статус:** MVP работает end-to-end. Allure TestOps экспорт реальный (с fallback на mock без env). CF-комбобоксы (Component/Page/Feature) подтягивают валидные значения из Allure API.
-**Последнее обновление:** 2026-05-18T12:00:00Z
+**Статус:** MVP работает end-to-end. Allure TestOps экспорт реальный и проверен на боевом проекте (id=35): кейсы создаются с CF (Component/Page/Feature, включая системные с negative cfId), шаги в новом v2-формате (legacy → migrate). CF-комбобоксы подтягивают валидные значения из Allure API. Mock-fallback при отсутствии `ALLURE_*` env.
+**Последнее обновление:** 2026-05-18T13:00:00Z
 
 ## Архитектура
 
@@ -23,8 +23,8 @@
 - `DELETE /api/jobs/:id` — каскадно удаляет job + кейсы.
 - `PUT /api/test-cases/:externalId` — сохранить отредактированный кейс.
 - `DELETE /api/test-cases/:externalId` — удалить кейс.
-- `POST /api/export/allure` — реальный экспорт через Allure TestOps REST (создание test cases с CF). Если `ALLURE_*` env не заданы — mock-fallback (sleep 1.5с, `mocked:true`).
-- `GET /api/allure/cf-values?field=component|page|feature&q=...` — прокси к Allure CF values для combobox-автокомплита. 503 при отсутствии конфигурации.
+- `POST /api/export/allure` — реальный экспорт. Три шага на каждый кейс: `POST /testcase` → `POST /testcase/{id}/cfv` (одним массивом для всех CF) → `POST /testcase/{id}/scenario` → `POST /testcase/{id}/migrate` (legacy → v2 tree-format). Если `ALLURE_*` env не заданы — mock-fallback.
+- `GET /api/allure/cf-values?field=component|page|feature&q=...` — прокси к Allure CF values. Wide-page fetch (size=200) + локальный фильтр, `q` обрезается до 200 символов. 503 при отсутствии конфигурации.
 - `GET /api/health` — `{ok:true}`.
 
 ### Pipeline (apps/api/src/services/pipeline.ts)
@@ -56,12 +56,13 @@
 - ✅ LLM `gpt-4o-mini` через aitunnel: 6–7 контекстных кейсов с приоритетами.
 - ✅ SSE: статусы `fetching_sources → rendering_figma → calling_llm → persisting → done`.
 - ✅ UI: история, открытие записи, edit-mode с удалением, save toast «Сохранено изменений: N», копирование.
+- ✅ Allure TestOps (horoschool.qatools.cloud, project 35): экспорт кейса с тремя CF (Component/Page/Feature, в т.ч. системные с cfId=-2/-4) и шагами в новом v2-формате (без банера «Обновить сценарий»).
 
 ## Известные ограничения / технический долг
 
-- Allure-клиент: shape ответов `/cf`, `/cfv`, `/testcase` отличается между версиями Allure TestOps — при первом подключении возможна подстройка маппинга (клиент бросает ошибку с raw-фрагментом для отладки). CF-list кеш in-memory 5 мин; auth-probe (Api-Token → Bearer) один раз на инстанс.
-- `findCfValueByName` ищет в первой странице (size=50) — для CF с тысячами значений возможны промахи.
-- UI не различает реальный экспорт от mock (оба отдают `ok:true`).
+- Allure-клиент: CF-list кеш in-memory 5 мин; auth-probe (Api-Token → Bearer) один раз на инстанс; `findCfValueByName` грузит первые 500 значений CF — для CF с тысячами значений возможны промахи.
+- Allure API недокументирован публично — рецепт восстановлен curl-пробами против hosted qatools.cloud; на других инсталляциях shape может отличаться (особенно `/cf` array vs Spring Page).
+- UI отдельно тостит mock-экспорт от реального; ошибки Allure выводятся в toast + `console.error`.
 - Confluence не прогонялся на реальной странице (только smoke).
 - Нет unit-тестов (vitest установлен, тесты не написаны: `markdown` round-trip, `parseJiraKey`, `adfToText`, `parseFigmaUrl`, `AiTunnelClient`).
 - ESLint/Biome не настроены, `lint`-скрипты пустые.
@@ -71,9 +72,9 @@
 ## Запуск локально
 
 ```bash
-cp .env.example .env  # затем заполнить токены
+cp .env.example .env  # затем заполнить токены (включая ALLURE_*)
 docker compose up -d postgres
-cp .env apps/api/.env  # prisma CLI читает env из своего CWD
+cp .env apps/api/.env  # только для prisma CLI; api dev сам подхватит корневой .env
 pnpm install
 pnpm --filter @tk/api exec prisma migrate dev
 pnpm dev           # параллельно поднимает api (:3000) и web (:5173)
@@ -83,9 +84,8 @@ pnpm dev           # параллельно поднимает api (:3000) и we
 
 ## Следующие шаги
 
-1. Smoke реального Allure-экспорта на боевом проекте: проверить shape `/cf`, `/cfv`, `/testcase`, подкрутить маппинг при необходимости.
-2. Unit-тесты на: `lib/markdown` round-trip, `parseJiraKey`, `adfToText`, `parseFigmaUrl`, `AiTunnelClient.generateStructured`, `AllureClient` (с замоканным fetch).
-3. Confluence smoke на реальной странице.
-4. Кеш Figma PNG в Postgres (сейчас перерендер при каждом запросе).
-5. Версионирование промптов (`prompts/v2/...`) под другие модели.
-6. Перенос job registry на BullMQ + Redis (когда появится multi-user / нужно переживать рестарт).
+1. Unit-тесты на: `lib/markdown` round-trip, `parseJiraKey`, `adfToText`, `parseFigmaUrl`, `AiTunnelClient.generateStructured`, `AllureClient` (с замоканным fetch).
+2. Confluence smoke на реальной странице.
+3. Кеш Figma PNG в Postgres (сейчас перерендер при каждом запросе).
+4. Версионирование промптов (`prompts/v2/...`) под другие модели.
+5. Перенос job registry на BullMQ + Redis (когда появится multi-user / нужно переживать рестарт).
