@@ -47,6 +47,7 @@ export async function registerJobsRoutes(app: FastifyInstance) {
       confluenceUrl: job.confluenceUrl,
       figmaUrl: job.figmaUrl,
       error: job.error,
+      planSpec: job.planSpec,
       createdAt: job.createdAt.toISOString(),
       updatedAt: job.updatedAt.toISOString(),
       testCases: job.testCases.map((tc) => ({

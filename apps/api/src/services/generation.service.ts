@@ -1,3 +1,4 @@
+import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { TestCaseListSchema, type TestCase } from "@tk/shared";
 import type { LLMClient } from "../llm/LLMClient.js";
@@ -20,6 +21,7 @@ export interface GenerateTestCasesArgs {
   confluenceMarkdown?: string;
   figmaImages?: FigmaImage[];
   llm: LLMClient;
+  prisma: PrismaClient;
   model: string;
   maxTokens: number;
 }
@@ -33,7 +35,7 @@ export interface GenerateTestCasesArgs {
  * If Critique fails, falls back to the Generate result and emits a log event.
  */
 export async function generateTestCases(args: GenerateTestCasesArgs): Promise<TestCase[]> {
-  const { jobId, jira, confluenceMarkdown, figmaImages, llm, model, maxTokens } = args;
+  const { jobId, jira, confluenceMarkdown, figmaImages, llm, prisma, model, maxTokens } = args;
 
   // Stage 1 — Plan
   const planMessages = buildPlanPrompt({ jira, confluenceMarkdown, figmaImages });
@@ -49,6 +51,17 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
     type: "log",
     message: `Plan: rules=${spec.rules.length}, ui=${spec.ui_elements.length}, entry=${spec.entry_points.length}, prohibitions=${spec.prohibitions.length}, transitions=${spec.state_transitions.length}, open=${spec.open_questions.length}`,
   });
+
+  // Persist the extracted spec for debuggability. Non-fatal on failure.
+  try {
+    await prisma.job.update({
+      where: { id: jobId },
+      data: { planSpec: spec as unknown as object },
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    publish(jobId, { type: "log", message: `Plan spec persist skipped: ${msg}` });
+  }
 
   // Stage 2 — Generate
   const generateMessages = buildGeneratePrompt({ jiraKey: jira.key, spec });

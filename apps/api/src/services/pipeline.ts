@@ -83,6 +83,7 @@ export async function runPipeline(
         confluenceMarkdown,
         figmaImages,
         llm,
+        prisma,
         model: request.model ?? config.LLM_MODEL,
         maxTokens: config.LLM_MAX_TOKENS,
       });
