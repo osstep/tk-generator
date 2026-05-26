@@ -4,8 +4,8 @@ import { DocIcon, InfoIcon, MagicWandIcon } from "../icons";
 import { TextField } from "./TextField";
 
 const MODEL_LABELS: Record<LlmModel, string> = {
-  "gpt-4o": "GPT-4o (текущая)",
-  "gpt-4.1-mini": "GPT-4.1 mini",
+  "gpt-4o": "GPT-4o",
+  "gpt-4.1-mini": "GPT-4.1 mini (рекомендуется)",
 };
 
 const ACTIVE_STATUSES = new Set([

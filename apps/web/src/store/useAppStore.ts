@@ -66,7 +66,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   clearSource: (key) =>
     set((s) => ({ sources: { ...s.sources, [key]: "" } })),
 
-  model: "gpt-4o",
+  model: "gpt-4.1-mini",
   setModel: (m) => set({ model: m }),
 
   jobId: null,
