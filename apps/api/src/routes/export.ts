@@ -5,11 +5,42 @@ import {
   type AllureExportResponse,
   type AllureCfField,
 } from "@tk/shared";
-import { getAllureClient, type AllureClient } from "../allure/client.js";
+import { getAllureClient, type AllureClient, type AllureScenarioStep } from "../allure/client.js";
 
 interface DbStep {
   action: string;
   expected?: string | null;
+}
+
+const BOUNDARY_TITLE_RE = /проверк[аиу]\s+границ|^\s*границ/i;
+const RESET_STEP_RE = /^\s*восстанов\S*\s+редактируем/i;
+
+/**
+ * If the case is a boundary test ("Проверка границ …"), split its flat steps
+ * into per-boundary groups by treating the "Восстановить редактируемое
+ * состояние формы" step as a group separator. Allure then renders each group
+ * as a nested tree node.
+ */
+function buildScenarioSteps(title: string, raw: DbStep[]): AllureScenarioStep[] {
+  const flat: AllureScenarioStep[] = raw.map((s) => ({
+    name: s.action,
+    ...(s.expected ? { expectedResult: s.expected } : {}),
+  }));
+  if (!BOUNDARY_TITLE_RE.test(title) || flat.length === 0) return flat;
+
+  const groups: AllureScenarioStep[][] = [[]];
+  for (let i = 0; i < raw.length; i++) {
+    const step = flat[i]!;
+    groups[groups.length - 1]!.push(step);
+    if (RESET_STEP_RE.test(raw[i]!.action)) groups.push([]);
+  }
+  if (groups[groups.length - 1]!.length === 0) groups.pop();
+  if (groups.length <= 1) return flat;
+
+  return groups.map((children, i) => ({
+    name: `Граница ${i + 1}`,
+    steps: children,
+  }));
 }
 
 export async function registerExportRoutes(app: FastifyInstance) {
@@ -93,10 +124,7 @@ export async function registerExportRoutes(app: FastifyInstance) {
         const created = await client.createTestCase({
           name: tc.title,
           description,
-          steps: steps.map((s) => ({
-            name: s.action,
-            expectedResult: s.expected ?? undefined,
-          })),
+          steps: buildScenarioSteps(tc.title, steps),
           cfValues: cfPairs,
         });
         createdIds.push(created.id);

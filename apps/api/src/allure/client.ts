@@ -38,10 +38,17 @@ export interface AllureClientOptions {
   cfNames: { component: string; page: string; feature: string };
 }
 
+export interface AllureScenarioStep {
+  name: string;
+  expectedResult?: string;
+  /** Optional children. Allure migrates nested scenarios to the new tree format. */
+  steps?: AllureScenarioStep[];
+}
+
 export interface CreateTestCaseInput {
   name: string;
   description?: string;
-  steps: Array<{ name: string; expectedResult?: string }>;
+  steps: AllureScenarioStep[];
   // {valueId, cfId} pairs — works for both system tags (Feature/Component/Story
   // with negative cfId) and user-defined CFs. Attached via POST /testcase/{id}/cfv.
   cfValues: Array<{ valueId: number; cfId: number }>;
@@ -205,9 +212,12 @@ export class AllureClient {
     }
 
     if (input.steps.length > 0) {
-      const scenarioBody = {
-        steps: input.steps.map((s) => ({ name: s.name, expectedResult: s.expectedResult })),
-      };
+      const mapStep = (s: AllureScenarioStep): AllureScenarioStep => ({
+        name: s.name,
+        ...(s.expectedResult ? { expectedResult: s.expectedResult } : {}),
+        ...(s.steps && s.steps.length > 0 ? { steps: s.steps.map(mapStep) } : {}),
+      });
+      const scenarioBody = { steps: input.steps.map(mapStep) };
       try {
         await this.request<unknown>(`/testcase/${created.id}/scenario`, {
           method: "POST",
