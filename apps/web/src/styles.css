@@ -816,6 +816,8 @@ input[type="text"]:disabled { color: var(--text-4); cursor: not-allowed; }
   border-top: 1px solid var(--border-2);
   display: grid;
   gap: 10px;
+  max-height: 60vh;
+  overflow-y: auto;
 }
 .plan-spec-section h4 {
   font-size: 11px;
