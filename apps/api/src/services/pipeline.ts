@@ -5,7 +5,7 @@ import { TestCaseListSchema, type GenerateRequest, type TestCase } from "@tk/sha
 const TestCaseEnvelopeSchema = z.object({ test_cases: TestCaseListSchema });
 import type { Config } from "../config.js";
 import type { LLMClient } from "../llm/LLMClient.js";
-import { buildGeneratePrompt } from "../llm/prompts/v1/generate.js";
+import { buildGeneratePrompt } from "../llm/prompts/v2/generate.js";
 import { fetchJiraIssue, parseJiraKey, type JiraIssue } from "./jira.service.js";
 import { fetchConfluencePage } from "./confluence.service.js";
 import { fetchFigmaFrames, type FigmaFrame } from "./figma.service.js";
