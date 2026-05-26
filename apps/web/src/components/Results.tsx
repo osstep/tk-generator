@@ -14,6 +14,7 @@ import { parseMarkdown } from "../lib/markdown";
 import { ExportModal } from "./ExportModal";
 import { Tabs } from "./Tabs";
 import { HistoryView } from "./HistoryView";
+import { PlanSpecViewer } from "./PlanSpecViewer";
 import { api } from "../lib/api";
 
 const STATUS_LABELS: Record<string, string> = {
@@ -102,6 +103,8 @@ export function Results() {
       ) : (
         <>
           {error && <div className="banner-error">Ошибка: {error}</div>}
+
+          <PlanSpecViewer />
 
           {showEmpty && (
             <div className="empty">

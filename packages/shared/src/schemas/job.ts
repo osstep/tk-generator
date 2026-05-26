@@ -19,6 +19,8 @@ export const JobSchema = z.object({
   confluenceUrl: z.string().url().nullable().optional(),
   figmaUrl: z.string().url().nullable().optional(),
   testCases: TestCaseListSchema.default([]),
+  planSpec: z.unknown().nullable().optional(),
+  tokenUsage: z.unknown().nullable().optional(),
   error: z.string().nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),

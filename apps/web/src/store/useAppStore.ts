@@ -30,6 +30,9 @@ interface AppState {
   cases: TestCase[];
   error: string | null;
   logs: string[];
+  planSpec: unknown | null;
+  tokenUsage: unknown | null;
+  refreshJobMeta: () => Promise<void>;
 
   editMode: boolean;
   setEditMode: (val: boolean) => void;
@@ -71,6 +74,19 @@ export const useAppStore = create<AppState>((set, get) => ({
   cases: [],
   error: null,
   logs: [],
+  planSpec: null,
+  tokenUsage: null,
+
+  async refreshJobMeta() {
+    const { jobId } = get();
+    if (!jobId) return;
+    try {
+      const job = await api.getJob(jobId);
+      set({ planSpec: job.planSpec ?? null, tokenUsage: job.tokenUsage ?? null });
+    } catch {
+      // non-fatal: viewer just won't update
+    }
+  },
 
   editMode: false,
   setEditMode: (val) => set({ editMode: val }),
@@ -126,6 +142,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         error: job.error ?? null,
         logs: [],
         editMode: false,
+        planSpec: job.planSpec ?? null,
+        tokenUsage: job.tokenUsage ?? null,
         sources: {
           jira: job.jiraUrl,
           confluence: job.confluenceUrl ?? "",
@@ -174,6 +192,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       error: null,
       logs: [],
       editMode: false,
+      planSpec: null,
+      tokenUsage: null,
     }),
 
   async generate(opts) {
@@ -185,6 +205,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       logs: [],
       editMode: false,
       view: "current",
+      planSpec: null,
+      tokenUsage: null,
     });
     try {
       const useMock =
@@ -207,8 +229,18 @@ export const useAppStore = create<AppState>((set, get) => ({
           set({ status: event.status });
         } else if (event.type === "log") {
           set((s) => ({ logs: [...s.logs, event.message] }));
+          // Refetch planSpec / tokenUsage on stage-completion log messages.
+          if (
+            event.message.startsWith("Plan:") ||
+            event.message.startsWith("Generate:") ||
+            event.message.startsWith("Critique:") ||
+            event.message.startsWith("Tokens total:")
+          ) {
+            void get().refreshJobMeta();
+          }
         } else if (event.type === "done") {
           set({ status: "done", cases: event.testCases });
+          void get().refreshJobMeta();
           get().showToast(`Сгенерировано тест-кейсов: ${event.testCases.length}`);
         } else if (event.type === "error") {
           set({ status: "failed", error: event.message });
