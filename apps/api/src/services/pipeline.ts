@@ -1,16 +1,13 @@
 import type { PrismaClient } from "@prisma/client";
-import { z } from "zod";
-import { TestCaseListSchema, type GenerateRequest, type TestCase } from "@tk/shared";
-
-const TestCaseEnvelopeSchema = z.object({ test_cases: TestCaseListSchema });
+import { type GenerateRequest, type TestCase } from "@tk/shared";
 import type { Config } from "../config.js";
 import type { LLMClient } from "../llm/LLMClient.js";
-import { buildGeneratePrompt } from "../llm/prompts/v2/generate.js";
 import { fetchJiraIssue, parseJiraKey, type JiraIssue } from "./jira.service.js";
 import { fetchConfluencePage } from "./confluence.service.js";
 import { fetchFigmaFrames, type FigmaFrame } from "./figma.service.js";
 import { publish } from "./jobRegistry.js";
 import { MOCK_TEST_CASES } from "./mockCases.js";
+import { generateTestCases } from "./generation.service.js";
 
 export interface PipelineDeps {
   prisma: PrismaClient;
@@ -80,19 +77,15 @@ export async function runPipeline(
       await new Promise((r) => setTimeout(r, 800));
       cases = MOCK_TEST_CASES;
     } else {
-      const messages = buildGeneratePrompt({
+      cases = await generateTestCases({
+        jobId,
         jira,
         confluenceMarkdown,
         figmaImages,
-      });
-      const envelope = await llm.generateStructured({
-        schema: TestCaseEnvelopeSchema,
-        schemaName: "TestCaseEnvelope",
-        messages,
+        llm,
         model: request.model ?? config.LLM_MODEL,
         maxTokens: config.LLM_MAX_TOKENS,
       });
-      cases = envelope.test_cases;
     }
 
     await updateStatus(prisma, jobId, "persisting");
