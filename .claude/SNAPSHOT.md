@@ -83,6 +83,8 @@
 
 YP-4675 регрессия на mini: **15 кейсов за 120 с / 26 420 токенов** против 4 на gpt-4o.
 
+YP-4851 Confluence smoke (mini, Jira + Confluence + Figma): страница успешно подгружена, Plan извлёк 18 rules / 9 state_transitions / 6 open_questions (vs 3/2/0 без Confluence). 20 итоговых кейсов, 35 889 токенов, Critique удалил 1 дубль.
+
 Вывод: **gpt-4.1-mini даёт более полное покрытие, дешевле и быстрее**. Рекомендуется переключить default в UI на mini; для премиум-задач оставить gpt-4o как вариант.
 
 ### Прочее
@@ -95,7 +97,7 @@ YP-4675 регрессия на mini: **15 кейсов за 120 с / 26 420 т�
 - Allure-клиент: CF-list кеш in-memory 5 мин; auth-probe (Api-Token → Bearer) один раз на инстанс; `findCfValueByName` грузит первые 500 значений CF — для CF с тысячами значений возможны промахи.
 - Allure API недокументирован публично — рецепт восстановлен curl-пробами против hosted qatools.cloud; на других инсталляциях shape может отличаться (особенно `/cf` array vs Spring Page).
 - UI отдельно тостит mock-экспорт от реального; ошибки Allure выводятся в toast + `console.error`.
-- Confluence не прогонялся на реальной странице (только smoke).
+- Confluence прогон на реальной странице YP-4851 прошёл успешно (см. секцию A/B / реальные данные).
 - Нет unit-тестов (vitest установлен, тесты не написаны: `markdown` round-trip, `parseJiraKey`, `adfToText`, `parseFigmaUrl`, `AiTunnelClient`).
 - ESLint/Biome не настроены, `lint`-скрипты пустые.
 - Job registry — in-memory; при рестарте API SSE-стримы по старым job'ам недоступны (UI fallback на `GET /api/jobs/:id`).
