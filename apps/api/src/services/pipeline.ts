@@ -8,6 +8,7 @@ import { fetchFigmaFrames, type FigmaFrame } from "./figma.service.js";
 import { publish } from "./jobRegistry.js";
 import { MOCK_TEST_CASES } from "./mockCases.js";
 import { generateTestCases } from "./generation.service.js";
+import type { RequirementsSpec } from "../llm/prompts/v3/types.js";
 
 export interface PipelineDeps {
   prisma: PrismaClient;
@@ -119,6 +120,71 @@ export async function runPipeline(
 
 async function updateStatus(prisma: PrismaClient, jobId: string, status: string) {
   await prisma.job.update({ where: { id: jobId }, data: { status } });
+}
+
+export interface RegenerateFromSpecArgs {
+  jiraUrl: string;
+  spec: RequirementsSpec;
+  model?: string;
+}
+
+/**
+ * Re-runs only Generate + Critique using a saved spec. No Jira / Confluence /
+ * Figma fetches; no Plan-stage LLM call. Useful for fast iteration after the
+ * user manually corrects the planSpec.
+ */
+export async function runRegenerateFromSpec(
+  jobId: string,
+  args: RegenerateFromSpecArgs,
+  deps: PipelineDeps,
+): Promise<void> {
+  const { prisma, config, llm } = deps;
+  try {
+    const jiraKey = parseJiraKey(args.jiraUrl);
+
+    await updateStatus(prisma, jobId, "calling_llm");
+    publish(jobId, { type: "status", status: "calling_llm" });
+    publish(jobId, {
+      type: "log",
+      message: `Regenerate from saved spec (Jira ${jiraKey})`,
+    });
+
+    const cases = await generateTestCases({
+      jobId,
+      jira: { key: jiraKey, summary: "", description: "" },
+      precomputedSpec: args.spec,
+      llm,
+      prisma,
+      model: args.model ?? config.LLM_MODEL,
+      maxTokens: config.LLM_MAX_TOKENS,
+    });
+
+    await updateStatus(prisma, jobId, "persisting");
+    publish(jobId, { type: "status", status: "persisting" });
+
+    await prisma.testCase.deleteMany({ where: { jobId } });
+    await prisma.testCase.createMany({
+      data: cases.map((tc, i) => ({
+        jobId,
+        externalId: tc.id,
+        title: tc.title,
+        priority: tc.priority,
+        preconditions: tc.preconditions,
+        steps: tc.steps as unknown as object,
+        position: i,
+      })),
+    });
+
+    await updateStatus(prisma, jobId, "done");
+    publish(jobId, { type: "done", testCases: cases });
+  } catch (err) {
+    const message = describeError(err);
+    await prisma.job.update({
+      where: { id: jobId },
+      data: { status: "failed", error: message },
+    });
+    publish(jobId, { type: "error", message });
+  }
 }
 
 function describeError(err: unknown): string {

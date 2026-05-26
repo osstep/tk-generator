@@ -28,7 +28,7 @@ async function main() {
   app.get("/api/health", async () => ({ ok: true }));
 
   await registerGenerateRoute(app, { config, llm });
-  await registerJobsRoutes(app);
+  await registerJobsRoutes(app, { config, llm });
   await registerTestCaseRoutes(app);
   await registerExportRoutes(app);
   await registerAllureRoutes(app);

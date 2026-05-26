@@ -47,6 +47,18 @@ export const api = {
       body: JSON.stringify(tc),
     });
   },
+  updatePlanSpec(jobId: string, spec: unknown): Promise<{ planSpec: unknown }> {
+    return request<{ planSpec: unknown }>(`/api/jobs/${jobId}/plan-spec`, {
+      method: "PUT",
+      body: JSON.stringify(spec),
+    });
+  },
+  regenerateFromSpec(jobId: string, body?: { model?: string }): Promise<GenerateResponse> {
+    return request<GenerateResponse>(`/api/jobs/${jobId}/regenerate-from-spec`, {
+      method: "POST",
+      body: JSON.stringify(body ?? {}),
+    });
+  },
   deleteTestCase(externalId: string): Promise<{ ok: true }> {
     return request<{ ok: true }>(`/api/test-cases/${encodeURIComponent(externalId)}`, {
       method: "DELETE",

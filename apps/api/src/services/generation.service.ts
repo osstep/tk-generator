@@ -25,6 +25,8 @@ export interface GenerateTestCasesArgs {
   jira: JiraInput;
   confluenceMarkdown?: string;
   figmaImages?: FigmaImage[];
+  /** If provided, Stage 1 (Plan) is skipped and this spec is used directly. */
+  precomputedSpec?: RequirementsSpec;
   llm: LLMClient;
   prisma: PrismaClient;
   model: string;
@@ -60,7 +62,17 @@ function addStage(acc: StageUsage, u: LLMTokenUsage): StageUsage {
 }
 
 export async function generateTestCases(args: GenerateTestCasesArgs): Promise<TestCase[]> {
-  const { jobId, jira, confluenceMarkdown, figmaImages, llm, prisma, model, maxTokens } = args;
+  const {
+    jobId,
+    jira,
+    confluenceMarkdown,
+    figmaImages,
+    precomputedSpec,
+    llm,
+    prisma,
+    model,
+    maxTokens,
+  } = args;
 
   const usage: TokenUsageRecord = { total: emptyStage() };
   const persistUsage = async () => {
@@ -75,24 +87,33 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
     }
   };
 
-  // Stage 1 — Plan
-  const planMessages = buildPlanPrompt({ jira, confluenceMarkdown, figmaImages });
-  const spec: RequirementsSpec = await llm.generateStructured({
-    schema: RequirementsSpecSchema,
-    schemaName: "RequirementsSpec",
-    messages: planMessages,
-    model,
-    maxTokens: Math.min(maxTokens, 2500),
-    temperature: 0.2,
-    onUsage: (u) => {
-      usage.plan = addStage(emptyStage(), u);
-      usage.total = addStage(usage.total, u);
-    },
-  });
-  publish(jobId, {
-    type: "log",
-    message: `Plan: rules=${spec.rules.length}, ui=${spec.ui_elements.length}, entry=${spec.entry_points.length}, prohibitions=${spec.prohibitions.length}, transitions=${spec.state_transitions.length}, open=${spec.open_questions.length}${usage.plan ? `, tokens=${usage.plan.total}` : ""}`,
-  });
+  // Stage 1 — Plan (skipped if a precomputed spec was provided)
+  let spec: RequirementsSpec;
+  if (precomputedSpec) {
+    spec = precomputedSpec;
+    publish(jobId, {
+      type: "log",
+      message: `Plan: skipped, using saved spec (rules=${spec.rules.length}, ui=${spec.ui_elements.length}, entry=${spec.entry_points.length})`,
+    });
+  } else {
+    const planMessages = buildPlanPrompt({ jira, confluenceMarkdown, figmaImages });
+    spec = await llm.generateStructured({
+      schema: RequirementsSpecSchema,
+      schemaName: "RequirementsSpec",
+      messages: planMessages,
+      model,
+      maxTokens: Math.min(maxTokens, 2500),
+      temperature: 0.2,
+      onUsage: (u) => {
+        usage.plan = addStage(emptyStage(), u);
+        usage.total = addStage(usage.total, u);
+      },
+    });
+    publish(jobId, {
+      type: "log",
+      message: `Plan: rules=${spec.rules.length}, ui=${spec.ui_elements.length}, entry=${spec.entry_points.length}, prohibitions=${spec.prohibitions.length}, transitions=${spec.state_transitions.length}, open=${spec.open_questions.length}${usage.plan ? `, tokens=${usage.plan.total}` : ""}`,
+    });
+  }
 
   // Persist the extracted spec + Plan-stage usage. Non-fatal on failure.
   try {

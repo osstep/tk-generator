@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAppStore } from "../store/useAppStore";
 import { copyToClipboard } from "../lib/clipboard";
+import { api } from "../lib/api";
 
 type StageUsage = { prompt: number; completion: number; total: number };
 type TokenUsage = {
@@ -30,8 +31,22 @@ function formatNumber(n: number): string {
 export function PlanSpecViewer() {
   const planSpec = useAppStore((s) => s.planSpec) as RequirementsSpec | null;
   const tokenUsage = useAppStore((s) => s.tokenUsage) as TokenUsage | null;
+  const jobId = useAppStore((s) => s.jobId);
   const showToast = useAppStore((s) => s.showToast);
+  const refreshJobMeta = useAppStore((s) => s.refreshJobMeta);
+  const openHistoryJob = useAppStore((s) => s.openHistoryJob);
   const [expanded, setExpanded] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [editJson, setEditJson] = useState("");
+  const [editError, setEditError] = useState<string | null>(null);
+  const [regenerating, setRegenerating] = useState(false);
+
+  useEffect(() => {
+    if (editing && planSpec) {
+      setEditJson(JSON.stringify(planSpec, null, 2));
+      setEditError(null);
+    }
+  }, [editing, planSpec]);
 
   if (!planSpec && !tokenUsage) return null;
 
@@ -39,6 +54,49 @@ export function PlanSpecViewer() {
     if (!planSpec) return;
     const ok = await copyToClipboard(JSON.stringify(planSpec, null, 2));
     showToast(ok ? "Спецификация скопирована" : "Не удалось скопировать", ok ? "success" : "error");
+  };
+
+  const startEdit = () => {
+    setExpanded(true);
+    setEditing(true);
+  };
+  const cancelEdit = () => {
+    setEditing(false);
+    setEditError(null);
+  };
+  const saveEdit = async () => {
+    if (!jobId) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(editJson);
+    } catch (err) {
+      setEditError(`Невалидный JSON: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    try {
+      await api.updatePlanSpec(jobId, parsed);
+      await refreshJobMeta();
+      setEditing(false);
+      showToast("Спецификация сохранена");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setEditError(`Ошибка сохранения: ${msg}`);
+    }
+  };
+
+  const regenerate = async () => {
+    if (!jobId || regenerating) return;
+    setRegenerating(true);
+    try {
+      const { jobId: newId } = await api.regenerateFromSpec(jobId);
+      showToast("Запущена перегенерация из спеки");
+      await openHistoryJob(newId);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(`Не удалось перегенерить: ${msg}`, "error");
+    } finally {
+      setRegenerating(false);
+    }
   };
 
   return (
@@ -63,7 +121,31 @@ export function PlanSpecViewer() {
         )}
       </div>
 
-      {expanded && planSpec && (
+      {expanded && editing && (
+        <div className="plan-spec-body">
+          <p className="plan-spec-edit-hint">
+            Отредактируй JSON-спеку. После сохранения можно перегенерить кейсы из этой спеки — без повторного похода в Figma / Jira.
+          </p>
+          <textarea
+            className="plan-spec-edit-textarea"
+            value={editJson}
+            onChange={(e) => setEditJson(e.target.value)}
+            spellCheck={false}
+            rows={20}
+          />
+          {editError && <div className="plan-spec-edit-error">{editError}</div>}
+          <div className="plan-spec-actions">
+            <button type="button" className="btn-accent" onClick={() => void saveEdit()}>
+              Сохранить
+            </button>
+            <button type="button" className="btn-ghost" onClick={cancelEdit}>
+              Отмена
+            </button>
+          </div>
+        </div>
+      )}
+
+      {expanded && !editing && planSpec && (
         <div className="plan-spec-body">
           {planSpec.feature_summary && (
             <section className="plan-spec-section">
@@ -195,8 +277,20 @@ export function PlanSpecViewer() {
           )}
 
           <div className="plan-spec-actions">
-            <button type="button" className="btn btn-ghost" onClick={copy}>
+            <button type="button" className="btn-ghost" onClick={copy}>
               Скопировать JSON
+            </button>
+            <button type="button" className="btn-ghost" onClick={startEdit}>
+              Редактировать спеку
+            </button>
+            <button
+              type="button"
+              className="btn-accent"
+              onClick={() => void regenerate()}
+              disabled={regenerating}
+              title="Запустить новый job только с Generate + Critique (без повторного Plan и Figma — экономит ~70% токенов)"
+            >
+              {regenerating ? "Запуск..." : "Перегенерить из спеки"}
             </button>
           </div>
         </div>
