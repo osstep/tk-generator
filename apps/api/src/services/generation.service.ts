@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { TestCaseListSchema, type TestCase } from "@tk/shared";
-import type { LLMClient } from "../llm/LLMClient.js";
+import type { LLMClient, LLMTokenUsage } from "../llm/LLMClient.js";
 import { buildPlanPrompt } from "../llm/prompts/v3/plan.js";
 import { buildGeneratePrompt } from "../llm/prompts/v3/generate.js";
 import { buildCritiquePrompt } from "../llm/prompts/v3/critique.js";
@@ -34,8 +34,41 @@ export interface GenerateTestCasesArgs {
  *
  * If Critique fails, falls back to the Generate result and emits a log event.
  */
+type StageUsage = { prompt: number; completion: number; total: number };
+type TokenUsageRecord = {
+  plan?: StageUsage;
+  generate?: StageUsage;
+  critique?: StageUsage;
+  total: StageUsage;
+};
+
+function emptyStage(): StageUsage {
+  return { prompt: 0, completion: 0, total: 0 };
+}
+
+function addStage(acc: StageUsage, u: LLMTokenUsage): StageUsage {
+  return {
+    prompt: acc.prompt + u.promptTokens,
+    completion: acc.completion + u.completionTokens,
+    total: acc.total + u.totalTokens,
+  };
+}
+
 export async function generateTestCases(args: GenerateTestCasesArgs): Promise<TestCase[]> {
   const { jobId, jira, confluenceMarkdown, figmaImages, llm, prisma, model, maxTokens } = args;
+
+  const usage: TokenUsageRecord = { total: emptyStage() };
+  const persistUsage = async () => {
+    try {
+      await prisma.job.update({
+        where: { id: jobId },
+        data: { tokenUsage: usage as unknown as object },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      publish(jobId, { type: "log", message: `Token usage persist skipped: ${msg}` });
+    }
+  };
 
   // Stage 1 — Plan
   const planMessages = buildPlanPrompt({ jira, confluenceMarkdown, figmaImages });
@@ -46,17 +79,24 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
     model,
     maxTokens: Math.min(maxTokens, 2500),
     temperature: 0.2,
+    onUsage: (u) => {
+      usage.plan = addStage(emptyStage(), u);
+      usage.total = addStage(usage.total, u);
+    },
   });
   publish(jobId, {
     type: "log",
-    message: `Plan: rules=${spec.rules.length}, ui=${spec.ui_elements.length}, entry=${spec.entry_points.length}, prohibitions=${spec.prohibitions.length}, transitions=${spec.state_transitions.length}, open=${spec.open_questions.length}`,
+    message: `Plan: rules=${spec.rules.length}, ui=${spec.ui_elements.length}, entry=${spec.entry_points.length}, prohibitions=${spec.prohibitions.length}, transitions=${spec.state_transitions.length}, open=${spec.open_questions.length}${usage.plan ? `, tokens=${usage.plan.total}` : ""}`,
   });
 
-  // Persist the extracted spec for debuggability. Non-fatal on failure.
+  // Persist the extracted spec + Plan-stage usage. Non-fatal on failure.
   try {
     await prisma.job.update({
       where: { id: jobId },
-      data: { planSpec: spec as unknown as object },
+      data: {
+        planSpec: spec as unknown as object,
+        tokenUsage: usage as unknown as object,
+      },
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -72,8 +112,16 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
     model,
     maxTokens,
     temperature: 0.4,
+    onUsage: (u) => {
+      usage.generate = addStage(emptyStage(), u);
+      usage.total = addStage(usage.total, u);
+    },
   });
-  publish(jobId, { type: "log", message: `Generate: ${generated.test_cases.length} кейсов` });
+  publish(jobId, {
+    type: "log",
+    message: `Generate: ${generated.test_cases.length} кейсов${usage.generate ? `, tokens=${usage.generate.total}` : ""}`,
+  });
+  await persistUsage();
 
   // Stage 3 — Critique (graceful degradation if it fails)
   let finalCases = generated.test_cases;
@@ -90,6 +138,10 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
       model,
       maxTokens,
       temperature: 0.2,
+      onUsage: (u) => {
+        usage.critique = addStage(emptyStage(), u);
+        usage.total = addStage(usage.total, u);
+      },
     });
     const before = generated.test_cases.length;
     const after = critiqued.test_cases.length;
@@ -99,13 +151,19 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
     const removed = [...beforeIds].filter((id) => !afterIds.has(id)).length;
     publish(jobId, {
       type: "log",
-      message: `Critique: ${before} → ${after} (добавлено ${added}, удалено ${removed})`,
+      message: `Critique: ${before} → ${after} (добавлено ${added}, удалено ${removed})${usage.critique ? `, tokens=${usage.critique.total}` : ""}`,
     });
     finalCases = critiqued.test_cases;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     publish(jobId, { type: "log", message: `Critique skipped: ${msg}` });
   }
+
+  await persistUsage();
+  publish(jobId, {
+    type: "log",
+    message: `Tokens total: prompt=${usage.total.prompt}, completion=${usage.total.completion}, total=${usage.total.total}`,
+  });
 
   return finalCases;
 }

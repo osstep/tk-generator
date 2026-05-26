@@ -9,6 +9,12 @@ export interface LLMMessage {
   content: LLMPart[];
 }
 
+export interface LLMTokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
 export interface GenerateStructuredOptions<T> {
   schema: ZodType<T, any, any>;
   schemaName: string;
@@ -16,6 +22,8 @@ export interface GenerateStructuredOptions<T> {
   model?: string;
   maxTokens?: number;
   temperature?: number;
+  /** Called once after a successful LLM call, with token usage metrics. */
+  onUsage?: (usage: LLMTokenUsage) => void;
 }
 
 export interface LLMClient {

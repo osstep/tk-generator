@@ -63,6 +63,14 @@ export class AiTunnelClient implements LLMClient {
       throw err;
     }
 
+    if (opts.onUsage && completion.usage) {
+      opts.onUsage({
+        promptTokens: completion.usage.prompt_tokens ?? 0,
+        completionTokens: completion.usage.completion_tokens ?? 0,
+        totalTokens: completion.usage.total_tokens ?? 0,
+      });
+    }
+
     const raw = completion.choices[0]?.message?.content ?? "";
     const text = stripCodeFence(raw);
 

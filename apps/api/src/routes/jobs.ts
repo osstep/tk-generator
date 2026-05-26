@@ -48,6 +48,7 @@ export async function registerJobsRoutes(app: FastifyInstance) {
       figmaUrl: job.figmaUrl,
       error: job.error,
       planSpec: job.planSpec,
+      tokenUsage: job.tokenUsage,
       createdAt: job.createdAt.toISOString(),
       updatedAt: job.updatedAt.toISOString(),
       testCases: job.testCases.map((tc) => ({

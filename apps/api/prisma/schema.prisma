@@ -15,6 +15,7 @@ model Job {
   figmaUrl      String?
   error         String?
   planSpec      Json?
+  tokenUsage    Json?
   createdAt     DateTime   @default(now())
   updatedAt     DateTime   @updatedAt
   testCases     TestCase[]
