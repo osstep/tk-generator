@@ -21,7 +21,7 @@ const RESET_STEP_RE = /^\s*восстанов\S*\s+редактируем/i;
  * состояние формы" step as a group separator. Allure then renders each group
  * as a nested tree node.
  */
-function buildScenarioSteps(title: string, raw: DbStep[]): AllureScenarioStep[] {
+export function buildScenarioSteps(title: string, raw: DbStep[]): AllureScenarioStep[] {
   const flat: AllureScenarioStep[] = raw.map((s) => ({
     name: s.action,
     ...(s.expected ? { expectedResult: s.expected } : {}),
