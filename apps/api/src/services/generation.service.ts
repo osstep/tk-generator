@@ -6,6 +6,11 @@ import { buildPlanPrompt } from "../llm/prompts/v3/plan.js";
 import { buildGeneratePrompt } from "../llm/prompts/v3/generate.js";
 import { buildCritiquePrompt } from "../llm/prompts/v3/critique.js";
 import {
+  buildCritiqueFindPrompt,
+  CritiqueIssueListSchema,
+  type CritiqueIssueList,
+} from "../llm/prompts/v3/critique-find.js";
+import {
   RequirementsSpecSchema,
   type FigmaImage,
   type JiraInput,
@@ -123,13 +128,38 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
   });
   await persistUsage();
 
-  // Stage 3 — Critique (graceful degradation if it fails)
+  // Stage 3 — Critique (two-pass: find issues, then apply fixes)
   let finalCases = generated.test_cases;
   try {
+    // Stage 3a — find issues
+    const findMessages = buildCritiqueFindPrompt({
+      jiraKey: jira.key,
+      spec,
+      cases: generated.test_cases,
+    });
+    const found: CritiqueIssueList = await llm.generateStructured({
+      schema: CritiqueIssueListSchema,
+      schemaName: "CritiqueIssueList",
+      messages: findMessages,
+      model,
+      maxTokens: Math.min(maxTokens, 3000),
+      temperature: 0.2,
+      onUsage: (u) => {
+        usage.critique = addStage(usage.critique ?? emptyStage(), u);
+        usage.total = addStage(usage.total, u);
+      },
+    });
+    publish(jobId, {
+      type: "log",
+      message: `Critique.find: issues=${found.issues.length}${found.issues.length > 0 ? ` (${[...new Set(found.issues.map((i) => i.type))].join(", ")})` : ""}`,
+    });
+
+    // Stage 3b — apply fixes
     const critiqueMessages = buildCritiquePrompt({
       jiraKey: jira.key,
       spec,
       cases: generated.test_cases,
+      issues: found.issues,
     });
     const critiqued = await llm.generateStructured({
       schema: TestCaseEnvelopeSchema,
@@ -139,7 +169,7 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
       maxTokens,
       temperature: 0.2,
       onUsage: (u) => {
-        usage.critique = addStage(emptyStage(), u);
+        usage.critique = addStage(usage.critique ?? emptyStage(), u);
         usage.total = addStage(usage.total, u);
       },
     });
