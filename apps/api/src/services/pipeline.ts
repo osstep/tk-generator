@@ -89,7 +89,7 @@ export async function runPipeline(
         schema: TestCaseEnvelopeSchema,
         schemaName: "TestCaseEnvelope",
         messages,
-        model: config.LLM_MODEL,
+        model: request.model ?? config.LLM_MODEL,
         maxTokens: config.LLM_MAX_TOKENS,
       });
       cases = envelope.test_cases;

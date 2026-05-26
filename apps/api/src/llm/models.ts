@@ -13,8 +13,10 @@ export interface ModelCapabilities {
  * — strict JSON shape is enforced via system-prompt instruction + jsonrepair.
  */
 const CAPS: Record<string, ModelCapabilities> = {
-  "gpt-4o": { jsonSchema: false, jsonObject: true, vision: true },
+  "gpt-4.1-mini": { jsonSchema: false, jsonObject: true, vision: true },
+  "gpt-4.1": { jsonSchema: false, jsonObject: true, vision: true },
   "gpt-4o-mini": { jsonSchema: false, jsonObject: true, vision: true },
+  "gpt-4o": { jsonSchema: false, jsonObject: true, vision: true },
   "gpt-4-turbo": { jsonSchema: false, jsonObject: true, vision: true },
   "claude-3.5-sonnet": { jsonSchema: false, jsonObject: false, vision: true },
   "claude-3-opus": { jsonSchema: false, jsonObject: false, vision: true },

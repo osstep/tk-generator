@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { JobStatus, JobSummary, TestCase } from "@tk/shared";
+import type { JobStatus, JobSummary, LlmModel, TestCase } from "@tk/shared";
 import { api } from "../lib/api";
 
 export interface SourcesState {
@@ -21,6 +21,9 @@ interface AppState {
   sources: SourcesState;
   setSource: (key: keyof SourcesState, value: string) => void;
   clearSource: (key: keyof SourcesState) => void;
+
+  model: LlmModel;
+  setModel: (m: LlmModel) => void;
 
   jobId: string | null;
   status: JobStatus | "idle";
@@ -59,6 +62,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({ sources: { ...s.sources, [key]: value } })),
   clearSource: (key) =>
     set((s) => ({ sources: { ...s.sources, [key]: "" } })),
+
+  model: "gpt-4o",
+  setModel: (m) => set({ model: m }),
 
   jobId: null,
   status: "idle",
@@ -171,7 +177,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }),
 
   async generate(opts) {
-    const { sources } = get();
+    const { sources, model } = get();
     set({
       status: "pending",
       cases: [],
@@ -190,6 +196,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           jiraUrl: sources.jira.trim(),
           confluenceUrl: sources.confluence.trim() || undefined,
           figmaUrl: sources.figma.trim() || undefined,
+          model,
         },
         { mock: useMock },
       );
