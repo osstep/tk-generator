@@ -101,7 +101,7 @@ export function Results() {
       {view === "history" ? (
         <HistoryView />
       ) : (
-        <>
+        <div className="right-panel-scroll">
           {error && <div className="banner-error">Ошибка: {error}</div>}
 
           <PlanSpecViewer />
@@ -146,7 +146,7 @@ export function Results() {
                   ))}
             </div>
           )}
-        </>
+        </div>
       )}
 
       <div className="right-foot">
