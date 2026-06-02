@@ -1,0 +1,92 @@
+# Production stack: postgres + api + web.
+# Запуск на сервере:
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
+#
+# Переменные окружения (см. .env.example) должны быть заданы в .env.prod на сервере.
+# Образы api/web по умолчанию берутся из GitLab Container Registry
+# (переменные API_IMAGE / WEB_IMAGE подставляются из CI).
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: tk_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-tk}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-tk_generator}
+    volumes:
+      - tk_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tk} -d ${POSTGRES_DB:-tk_generator}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [tk_net]
+
+  api:
+    image: ${API_IMAGE:-tk-generator/api:local}
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: tk_api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-tk}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-tk_generator}?schema=public
+      AITUNNEL_KEY: ${AITUNNEL_KEY:?AITUNNEL_KEY is required}
+      AITUNNEL_BASE_URL: ${AITUNNEL_BASE_URL:-https://api.aitunnel.ru/v1/}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4o}
+      LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-8000}
+      JIRA_BASE_URL: ${JIRA_BASE_URL}
+      JIRA_EMAIL: ${JIRA_EMAIL}
+      JIRA_TOKEN: ${JIRA_TOKEN}
+      CONFLUENCE_BASE_URL: ${CONFLUENCE_BASE_URL}
+      CONFLUENCE_EMAIL: ${CONFLUENCE_EMAIL}
+      CONFLUENCE_TOKEN: ${CONFLUENCE_TOKEN}
+      FIGMA_TOKEN: ${FIGMA_TOKEN}
+      FIGMA_MAX_WIDTH: ${FIGMA_MAX_WIDTH:-2048}
+      ALLURE_BASE_URL: ${ALLURE_BASE_URL}
+      ALLURE_TOKEN: ${ALLURE_TOKEN}
+      ALLURE_PROJECT_ID: ${ALLURE_PROJECT_ID}
+      ALLURE_CF_COMPONENT: ${ALLURE_CF_COMPONENT:-Component}
+      ALLURE_CF_PAGE: ${ALLURE_CF_PAGE:-Page}
+      ALLURE_CF_FEATURE: ${ALLURE_CF_FEATURE:-Feature}
+    expose:
+      - "3000"
+    networks: [tk_net]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  web:
+    image: ${WEB_IMAGE:-tk-generator/web:local}
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    container_name: tk_web
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${WEB_HTTP_PORT:-8080}:80"
+    networks: [tk_net]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+networks:
+  tk_net:
+    driver: bridge
+
+volumes:
+  tk_pg_data:
