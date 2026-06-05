@@ -1,0 +1,1110 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI-генератор тест-кейсов</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg:           #EDEEF2;
+  --surface:      #FFFFFF;
+  --surface-2:    #F7F8FA;
+  --border:       #E4E7ED;
+  --border-2:     #CDD1DA;
+  --text-1:       #0F1623;
+  --text-2:       #36414F;
+  --text-3:       #68737F;
+  --text-4:       #9BA5B0;
+  --accent:       #4F46E5;
+  --accent-hover: #4338CA;
+  --accent-light: #EEF2FF;
+  --accent-mid:   #C7D2FE;
+}
+
+html, body { height: 100%; overflow: hidden; }
+
+body {
+  font-family: 'Inter', system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text-1);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ══ TOPBAR ══ */
+.topbar {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+  height: 52px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  display: flex; align-items: center;
+  padding: 0 22px; gap: 10px;
+  box-shadow: 0 1px 3px rgba(0,0,0,.04);
+}
+
+.logo { color: var(--accent); display: flex; align-items: center; flex-shrink: 0; }
+.topbar-divider { width: 1px; height: 16px; background: var(--border); margin: 0 2px; }
+.topbar-title { font-size: 13.5px; font-weight: 600; color: var(--text-1); letter-spacing: -.2px; }
+
+/* ══ LAYOUT ══ */
+.app {
+  display: grid;
+  grid-template-columns: 390px 1fr;
+  height: 100vh;
+  padding-top: 52px;
+}
+
+/* ══ LEFT PANEL ══ */
+.left-panel {
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  display: flex; flex-direction: column;
+  overflow: hidden;
+}
+
+.panel-head {
+  padding: 0 22px; height: 48px;
+  border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; gap: 8px;
+  flex-shrink: 0;
+  background: var(--surface-2);
+}
+
+.panel-head-icon { color: var(--accent); display: flex; align-items: center; }
+.panel-head-label { font-size: 13px; font-weight: 600; color: var(--text-2); letter-spacing: -.1px; }
+
+.panel-body {
+  flex: 1; padding: 22px;
+  display: flex; flex-direction: column; gap: 16px;
+  overflow-y: auto;
+}
+
+/* Fields */
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field-label { font-size: 12px; font-weight: 500; color: var(--text-2); }
+.field-required { color: #DC2626; font-weight: 600; margin-left: 1px; }
+
+.input-wrap {
+  border: 1px solid var(--border-2);
+  border-radius: 8px;
+  background: var(--surface);
+  transition: border-color .15s;
+  display: flex; align-items: center;
+}
+.input-wrap:focus-within { border-color: var(--accent); }
+
+input[type="text"] {
+  flex: 1; padding: 0 12px; height: 38px;
+  border: none; outline: none;
+  font-family: inherit; font-size: 13px;
+  color: var(--text-1); background: transparent;
+  min-width: 0;
+}
+input::placeholder { color: var(--text-4); }
+
+input[type="text"]:disabled { color: var(--text-4); cursor: not-allowed; }
+
+.input-wrap:has(input:disabled) {
+  border-color: var(--border);
+  background: var(--surface-2);
+  cursor: not-allowed;
+}
+
+.input-clear {
+  width: 20px; height: 20px; margin-right: 9px;
+  border: none; background: transparent;
+  border-radius: 4px;
+  display: none; align-items: center; justify-content: center;
+  cursor: pointer; color: var(--text-4);
+  transition: color .15s, background .15s;
+  flex-shrink: 0; padding: 0; opacity: 0;
+}
+.input-clear:hover:not(:disabled) { color: var(--text-2); background: var(--bg); }
+.input-clear:disabled { opacity: .35; cursor: not-allowed; }
+.input-clear.visible { display: flex; animation: fadeInClear .15s ease forwards; }
+@keyframes fadeInClear { from { opacity: 0; } to { opacity: 1; } }
+
+/* Hint */
+.area-hint {
+  margin-top: auto;
+  display: flex; gap: 10px; align-items: flex-start;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border-2);
+}
+.area-hint svg { color: var(--accent); flex-shrink: 0; margin-top: 1px; }
+.area-hint-text { font-size: 11.5px; color: var(--text-3); line-height: 1.65; }
+.hint-bullet { margin-top: 6px; }
+
+/* Left footer */
+.left-foot {
+  padding: 14px 22px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+  flex-shrink: 0;
+}
+
+.btn-primary {
+  width: 100%; height: 38px;
+  border: none; border-radius: 9px;
+  background: var(--accent); color: #fff;
+  font-family: inherit; font-size: 13px; font-weight: 600;
+  cursor: pointer; letter-spacing: -.1px;
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  transition: background .15s, box-shadow .15s, transform .15s;
+  box-shadow: 0 1px 3px rgba(79,70,229,.25);
+}
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  box-shadow: 0 4px 12px rgba(79,70,229,.3);
+  transform: translateY(-1px);
+}
+.btn-primary:active:not(:disabled) { transform: translateY(0); box-shadow: 0 1px 3px rgba(79,70,229,.25); }
+.btn-primary:disabled { opacity: .32; cursor: not-allowed; box-shadow: none; transform: none; }
+
+/* ══ RIGHT PANEL ══ */
+.right-panel {
+  display: flex; flex-direction: column;
+  background: var(--bg);
+  min-height: 0;
+  overflow: hidden;
+}
+.right-panel .panel-head { background: var(--surface-2); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+
+.count-inline { font-size: 13px; font-weight: 600; color: var(--text-4); }
+
+.btn-reset {
+  margin-left: auto;
+  height: 28px; width: 28px;
+  border: 1px solid var(--border-2); border-radius: 9px;
+  background: var(--surface); color: var(--text-2);
+  cursor: pointer; display: none; align-items: center; justify-content: center;
+  transition: background .15s, box-shadow .15s, transform .15s, border-color .15s;
+  box-shadow: 0 1px 2px rgba(0,0,0,.05);
+  flex-shrink: 0;
+}
+.btn-reset:hover:not(:disabled) {
+  border-color: var(--text-4);
+  box-shadow: 0 4px 12px rgba(0,0,0,.08);
+  transform: translateY(-1px);
+}
+.btn-reset:active:not(:disabled) { transform: translateY(0); box-shadow: 0 1px 2px rgba(0,0,0,.05); }
+.btn-reset:disabled { opacity: .35; cursor: not-allowed; box-shadow: none; transform: none; }
+
+/* Empty state */
+.empty {
+  flex: 1; display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  gap: 12px; padding: 48px; text-align: center;
+}
+.empty-icon {
+  width: 56px; height: 56px; border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 3px rgba(0,0,0,.06);
+  display: flex; align-items: center; justify-content: center;
+  color: var(--text-4); margin-bottom: 2px;
+}
+.empty-title { font-size: 13px; font-weight: 500; color: var(--text-3); }
+
+/* Loading */
+.loading {
+  flex: 1; display: none;
+  flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+  animation: fadeIn .2s ease;
+}
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+.spin {
+  width: 32px; height: 32px;
+  border: 2.5px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin .7s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.loading-label { font-size: 13px; font-weight: 500; color: var(--text-3); }
+
+/* Results */
+.results {
+  flex: 1; overflow-y: auto;
+  padding: 14px; padding-bottom: 20px;
+  display: none; flex-direction: column; gap: 12px;
+  min-height: 0;
+}
+
+/* Priority badges — Jira colors */
+.badge {
+  font-size: 11px; font-weight: 500;
+  padding: 2px 8px; border-radius: 4px;
+  white-space: nowrap; flex-shrink: 0;
+  font-family: inherit;
+}
+.badge-highest { background: #FEE2E2; color: #991B1B; border: 1px solid #FECACA; }
+.badge-high    { background: #FFEDD5; color: #9A3412; border: 1px solid #FED7AA; }
+.badge-medium  { background: #FEF9C3; color: #854D0E; border: 1px solid #FDE68A; }
+.badge-low     { background: #DCFCE7; color: #166534; border: 1px solid #BBF7D0; }
+
+/* Card */
+.card {
+  background: var(--surface);
+  border: none;
+  border-radius: 10px;
+  box-shadow: none;
+  animation: fadeUp .22s ease both;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.card-inner { padding: 0; }
+
+.card-header {
+  display: flex; align-items: center;
+  justify-content: space-between; gap: 12px;
+  padding: 12px 14px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.card-body { padding: 14px 16px; }
+
+.card-id {
+  display: inline-block;
+  font-size: 10.5px; font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-light);
+  border: 1px solid var(--accent-mid);
+  border-radius: 4px;
+  padding: 1px 6px;
+  letter-spacing: .2px;
+}
+
+.card-title {
+  font-size: 13.5px; font-weight: 500;
+  color: var(--text-1); line-height: 1.4;
+  letter-spacing: -.1px;
+  margin-bottom: 12px;
+}
+
+.card-title-prefix { color: var(--text-1); font-weight: 500; }
+
+.card-markdown-editor:focus {
+  outline: none;
+}
+
+.card-markdown:focus-within {
+  border-color: var(--accent);
+}
+
+/* Section labels */
+.card-section-label {
+  font-size: 11px; font-weight: 600;
+  color: var(--text-4);
+  text-transform: uppercase; letter-spacing: .5px;
+  margin-bottom: 7px;
+}
+.card-section-label.preconditions-label { margin-top: 12px; }
+.card-section-label.scenario { margin-top: 14px; }
+
+
+/* Preconditions */
+.preconditions {
+  display: block;
+  margin-bottom: 0;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  font-size: 12.5px; color: var(--text-2); line-height: 1.55;
+  white-space: pre-line;
+}
+
+/* Steps */
+.steps { display: flex; flex-direction: column; gap: 8px; }
+.step-wrap { display: flex; flex-direction: column; gap: 0; }
+.step {
+  display: flex; align-items: flex-start; gap: 10px;
+  font-size: 12.5px; color: var(--text-2); line-height: 1.55;
+  padding: 4px 0;
+}
+.step-n {
+  font-size: 11px; font-weight: 600;
+  color: var(--text-4);
+  flex-shrink: 0; margin-top: 2px;
+  min-width: 16px;
+}
+
+/* Expected result */
+.step-expected {
+  margin-left: 26px;
+  padding: 8px 10px;
+  background: var(--surface-2);
+  border-left: 2px solid var(--accent-mid);
+  border-radius: 0 6px 6px 0;
+  margin-top: 2px; margin-bottom: 4px;
+}
+.step-expected-label {
+  font-size: 11px; font-weight: 600;
+  color: var(--text-4);
+  text-transform: uppercase; letter-spacing: .5px;
+  margin-bottom: 4px;
+}
+.step-expected-text { font-size: 12.5px; color: var(--text-2); line-height: 1.55; }
+
+/* Right footer */
+.right-foot {
+  padding: 14px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+  display: flex; justify-content: flex-end; gap: 8px;
+  flex-shrink: 0;
+}
+
+.btn-outline {
+  height: 38px; padding: 0 16px;
+  border: 1px solid var(--border-2); border-radius: 9px;
+  background: var(--surface); color: var(--text-2);
+  font-family: inherit; font-size: 12.5px; font-weight: 500;
+  cursor: pointer; display: flex; align-items: center; gap: 6px;
+  transition: background .15s, box-shadow .15s, transform .15s, border-color .15s;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(0,0,0,.05);
+}
+.btn-outline:hover:not(:disabled) {
+  border-color: var(--text-4);
+  box-shadow: 0 4px 12px rgba(0,0,0,.08);
+  transform: translateY(-1px);
+}
+.btn-outline:active:not(:disabled) { transform: translateY(0); box-shadow: 0 1px 2px rgba(0,0,0,.05); }
+
+.btn-accent {
+  height: 38px; padding: 0 18px;
+  border: none; border-radius: 9px;
+  background: var(--accent); color: #fff;
+  font-family: inherit; font-size: 12.5px; font-weight: 600;
+  cursor: pointer; display: flex; align-items: center; gap: 6px;
+  transition: background .15s, box-shadow .15s, transform .15s;
+  white-space: nowrap;
+  box-shadow: 0 1px 3px rgba(79,70,229,.25);
+}
+.btn-accent:hover:not(:disabled) {
+  background: var(--accent-hover);
+  box-shadow: 0 4px 12px rgba(79,70,229,.3);
+  transform: translateY(-1px);
+}
+.btn-accent:active:not(:disabled) { transform: translateY(0); box-shadow: 0 1px 3px rgba(79,70,229,.25); }
+
+.btn-outline:disabled, .btn-accent:disabled {
+  opacity: .35; cursor: not-allowed; box-shadow: none; transform: none;
+}
+
+::-webkit-scrollbar { width: 3px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border-2); border-radius: 99px; }
+
+/* ══ MODAL ══ */
+.modal-overlay {
+  position: fixed; inset: 0; z-index: 200;
+  background: rgba(15,22,35,.4);
+  display: none; align-items: center; justify-content: center;
+  animation: fadeIn .15s ease;
+}
+.modal-overlay.visible { display: flex; }
+
+.modal {
+  background: var(--surface);
+  border-radius: 12px;
+  box-shadow: 0 8px 40px rgba(0,0,0,.16);
+  width: 400px;
+  overflow: hidden;
+  animation: modalUp .2s ease;
+  position: relative;
+}
+@keyframes modalUp {
+  from { opacity: 0; transform: translateY(12px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.modal-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.modal-title {
+  font-size: 13px; font-weight: 600;
+  color: var(--text-2); letter-spacing: -.1px;
+}
+
+.modal-close {
+  width: 28px; height: 28px;
+  border: none; background: transparent;
+  border-radius: 6px; cursor: pointer;
+  color: var(--text-4);
+  display: flex; align-items: center; justify-content: center;
+  transition: color .15s, background .15s;
+}
+.modal-close:hover:not(:disabled) { color: var(--text-2); background: var(--bg); }
+.modal-close:disabled { opacity: .35; cursor: not-allowed; }
+
+.modal-body { padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+
+.modal-field { display: flex; flex-direction: column; gap: 6px; }
+.modal-label { font-size: 12px; font-weight: 500; color: var(--text-2); }
+
+.modal-hint {
+  display: flex; gap: 10px; align-items: flex-start;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border-2);
+  margin-top: 4px;
+}
+.modal-hint svg { color: var(--accent); flex-shrink: 0; margin-top: 1px; }
+
+.modal-loading {
+  display: none;
+  flex-direction: column; align-items: center; justify-content: center;
+  gap: 14px;
+  position: absolute; left: 0; right: 0;
+  top: 50px; bottom: 68px;
+  background: var(--surface);
+  animation: fadeIn .2s ease;
+  border-top: 1px solid var(--border);
+}
+
+.modal-foot {
+  display: flex; justify-content: flex-end; gap: 8px;
+  padding: 14px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+/* Edit mode — markdown editor */
+.card-markdown {
+  background: var(--surface);
+  border: 1px solid transparent;
+  border-radius: 10px;
+  box-shadow: none;
+  flex-shrink: 0;
+  animation: fadeUp .22s ease both;
+  overflow: hidden;
+}
+
+.card-markdown-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.card-markdown-header-left {
+  display: flex; align-items: center; gap: 7px;
+}
+
+.card-markdown-id {
+  display: inline-block;
+  font-size: 10.5px; font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-light);
+  border: 1px solid var(--accent-mid);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.md-badge {
+  display: inline-block;
+  font-size: 10.5px; font-weight: 500;
+  color: var(--text-3);
+  background: var(--surface);
+  border: 1px solid var(--border-2);
+  border-radius: 4px;
+  padding: 1px 6px;
+  letter-spacing: .1px;
+}
+
+.card-markdown-editor {
+  width: 100%;
+  padding: 14px;
+  border: none; outline: none; resize: none;
+  font-family: 'SF Mono', 'Fira Code', 'Fira Mono', monospace;
+  font-size: 12.5px; line-height: 1.7;
+  color: var(--text-1);
+  background: transparent;
+  overflow: hidden;
+  display: block;
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="logo">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72Z"/>
+      <path d="m14 7 3 3"/><path d="M5 6v4"/><path d="M19 14v4"/><path d="M10 2v2"/><path d="M7 8H3"/><path d="M21 16h-4"/><path d="M11 3H9"/>
+    </svg>
+  </div>
+  <div class="topbar-divider"></div>
+  <span class="topbar-title">AI-генератор тест-кейсов</span>
+</header>
+
+<div class="app">
+
+  <!-- LEFT -->
+  <div class="left-panel">
+    <div class="panel-head">
+      <span class="panel-head-icon">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15.5 2H8.6c-.4 0-.8.2-1.1.5-.3.3-.5.7-.5 1.1v12.8c0 .4.2.8.5 1.1.3.3.7.5 1.1.5h9.8c.4 0 .8-.2 1.1-.5.3-.3.5-.7.5-1.1V6.5Z"/>
+          <path d="M3 7.6v12.8c0 .4.2.8.5 1.1.3.3.7.5 1.1.5h9.8"/><path d="M15 2v5h5"/>
+        </svg>
+      </span>
+      <span class="panel-head-label">Источники требований</span>
+    </div>
+
+    <div class="panel-body">
+      <div class="field">
+        <div class="field-label">Задача (Jira) <span class="field-required">*</span></div>
+        <div class="input-wrap">
+          <input type="text" id="jira" placeholder="Ссылка на задачу в Jira" oninput="updateBtn(); toggleClear(this)">
+          <button class="input-clear" onclick="clearInput('jira')" tabindex="-1">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="field">
+        <div class="field-label">Документация (Confluence)</div>
+        <div class="input-wrap">
+          <input type="text" id="confluence" placeholder="Ссылка на документацию в Confluence" oninput="updateBtn(); toggleClear(this)">
+          <button class="input-clear" onclick="clearInput('confluence')" tabindex="-1">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="field">
+        <div class="field-label">Макеты (Figma)</div>
+        <div class="input-wrap">
+          <input type="text" id="figma" placeholder="Ссылка на макеты в Figma" oninput="updateBtn(); toggleClear(this)">
+          <button class="input-clear" onclick="clearInput('figma')" tabindex="-1">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="area-hint">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>
+        </svg>
+        <div class="area-hint-text">
+          <div>· Добавьте не менее одного источника требований, чтобы функция генерации тест-кейсов стала доступна для использования.</div>
+          <div class="hint-bullet">· Обратите внимание, что поле «Задача (Jira)» обязательно для заполнения, а поля «Документация (Confluence)» и «Макеты (Figma)» являются опциональными.</div>
+          <div class="hint-bullet">· Чем больше контекста по функциональности вы предоставите AI-агенту, тем выше будет качество сгенерированных тест-кейсов.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="left-foot">
+      <button class="btn-primary" id="generateBtn" onclick="generate()" disabled>
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72Z"/>
+          <path d="m14 7 3 3"/><path d="M5 6v4"/><path d="M19 14v4"/><path d="M10 2v2"/><path d="M7 8H3"/><path d="M21 16h-4"/><path d="M11 3H9"/>
+        </svg>
+        Сгенерировать тест-кейсы
+      </button>
+    </div>
+  </div>
+
+  <!-- RIGHT -->
+  <div class="right-panel">
+    <div class="panel-head">
+      <span class="panel-head-icon">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>
+        </svg>
+      </span>
+      <span class="panel-head-label">Сгенерированные тест-кейсы <span id="countBadge" class="count-inline">(0)</span></span>
+      <button class="btn-reset" id="resetBtn" onclick="resetResults()" title="Очистить список тест-кейсов">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/>
+          <path d="M22 21H7"/><path d="m5 11 9 9"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="empty" id="emptyState">
+      <div class="empty-icon">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <rect width="8" height="4" x="8" y="2" rx="1"/>
+          <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
+          <path d="M12 11h4"/><path d="M12 16h4"/>
+          <path d="M8 11h.01"/><path d="M8 16h.01"/>
+        </svg>
+      </div>
+      <div class="empty-title">Список тест-кейсов появится здесь после генерации</div>
+    </div>
+
+    <div class="loading" id="loadingState">
+      <div class="spin"></div>
+      <div class="loading-label">Идёт генерация тест-кейсов...</div>
+    </div>
+
+    <div class="results" id="resultsArea"></div>
+
+    <div class="right-foot">
+      <button class="btn-outline" id="editBtn" onclick="toggleEditMode()" disabled style="min-width: 195px; justify-content: center;">
+        <svg id="editIcon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+          <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+        </svg>
+        <span id="editLabel">Режим редактирования</span>
+      </button>
+      <button class="btn-accent" id="exportBtn" onclick="openModal()" disabled>
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+        </svg>
+        Экспорт в Allure TestOps
+      </button>
+    </div>
+  </div>
+
+</div>
+
+<!-- MODAL -->
+<div class="modal-overlay" id="exportModal">
+  <div class="modal">
+    <div class="modal-head">
+      <div style="display:flex; align-items:center; gap:8px;">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--accent); flex-shrink:0;">
+          <path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+        </svg>
+        <span class="modal-title">Экспорт тест-кейсов в Allure TestOps</span>
+      </div>
+      <button class="modal-close" onclick="closeModal()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 6 6 18M6 6l12 12"/>
+        </svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div class="modal-field">
+        <div class="modal-label">Component <span class="field-required">*</span></div>
+        <div class="input-wrap">
+          <input type="text" id="exportComponent" placeholder="Название компонента в Allure TestOps" oninput="updateExportBtn(); toggleModalClear(this)">
+          <button class="input-clear" onclick="clearModalInput('exportComponent')" tabindex="-1">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="modal-field">
+        <div class="modal-label">Page <span class="field-required">*</span></div>
+        <div class="input-wrap">
+          <input type="text" id="exportPage" placeholder="Название страницы в Allure TestOps" oninput="updateExportBtn(); toggleModalClear(this)">
+          <button class="input-clear" onclick="clearModalInput('exportPage')" tabindex="-1">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="modal-field">
+        <div class="modal-label">Feature <span class="field-required">*</span></div>
+        <div class="input-wrap">
+          <input type="text" id="exportFeature" placeholder="Название функциональности в Allure TestOps" oninput="updateExportBtn(); toggleModalClear(this)">
+          <button class="input-clear" onclick="clearModalInput('exportFeature')" tabindex="-1">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Hint -->
+      <div class="modal-hint">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>
+        </svg>
+        <div class="area-hint-text" id="modalHintText">
+          <div>· Обратите внимание, что поля «Component», «Page» и «Feature» обязательны для заполнения.</div>
+          <div class="hint-bullet">· Указанные вами значения компонента, страницы и функциональности должны в точности совпадать с названиями целевых папок в Allure TestOps.</div>
+        </div>
+      </div>
+
+      <!-- Лоадер -->
+      <div class="modal-loading" id="modalLoading">
+        <div class="spin"></div>
+        <div class="loading-label">Идёт экспорт тест-кейсов...</div>
+      </div>
+
+    </div>
+    <div class="modal-foot">
+      <button class="btn-outline" id="modalCancelBtn" onclick="closeModal()">Отмена</button>
+      <button class="btn-accent" id="doExportBtn" onclick="startExport()" disabled>
+        Экспортировать
+      </button>
+    </div>
+  </div>
+</div>
+
+<script>
+  let isEditMode = false;
+
+  // ── Утилиты ──
+  function updateBtn() {
+    const jiraFilled = document.getElementById('jira').value.trim();
+    document.getElementById('generateBtn').disabled = !jiraFilled;
+  }
+
+  function toggleClear(input) {
+    const btn = input.parentElement.querySelector('.input-clear');
+    btn.classList.toggle('visible', input.value.length > 0);
+  }
+
+  function clearInput(id) {
+    const input = document.getElementById(id);
+    input.value = '';
+    toggleClear(input);
+    updateBtn();
+    input.focus();
+  }
+
+  function extractJiraId(url) {
+    if (!url) return null;
+    const match = url.match(/([A-Z]+-\d+)/);
+    return match ? match[1] : null;
+  }
+
+  function setInputsDisabled(val) {
+    ['jira','confluence','figma'].forEach(id => {
+      const input = document.getElementById(id);
+      input.disabled = val;
+      const btn = input.parentElement.querySelector('.input-clear');
+      if (val) {
+        btn.disabled = true;
+      } else {
+        btn.disabled = false;
+        if (input.value.length > 0) btn.classList.add('visible');
+      }
+    });
+  }
+
+  // ── Данные ──
+  const originalCases = [
+    {
+      id: 'ТК-01', title: 'Авторизация с валидными учётными данными', priority: 'highest_priority',
+      preconditions: ['Пользователь зарегистрирован в системе.', 'Пользователь находится на странице входа.'],
+      steps: [
+        { action: 'Ввести корректный email в поле «Email».', expected: 'Поле заполнено без ошибок валидации.' },
+        { action: 'Ввести корректный пароль в поле «Пароль».', expected: 'Поле заполнено, пароль скрыт символами.' },
+        { action: 'Нажать кнопку «Войти».', expected: 'Пользователь перенаправлен на главную страницу.' },
+      ],
+    },
+    {
+      id: 'ТК-02', title: 'Авторизация с невалидным паролем', priority: 'high_priority',
+      preconditions: ['Пользователь зарегистрирован в системе.', 'Пользователь находится на странице входа.'],
+      steps: [
+        { action: 'Ввести корректный email в поле «Email».', expected: null },
+        { action: 'Ввести неверный пароль в поле «Пароль».', expected: null },
+        { action: 'Нажать кнопку «Войти».', expected: 'Отображается сообщение об ошибке «Неверный email или пароль».' },
+      ],
+    },
+    {
+      id: 'ТК-03', title: 'Валидация формы при пустых обязательных полях', priority: 'medium_priority',
+      preconditions: ['Пользователь находится на странице входа.'],
+      steps: [
+        { action: 'Оставить все поля формы пустыми.', expected: null },
+        { action: 'Нажать кнопку «Войти».', expected: 'Под каждым обязательным полем отображается сообщение об ошибке.' },
+      ],
+    },
+    {
+      id: 'ТК-04', title: 'Отображение интерфейса на мобильных устройствах', priority: 'low_priority',
+      preconditions: ['Устройство с шириной экрана 375px.', 'Приложение открыто в мобильном браузере.'],
+      steps: [
+        { action: 'Открыть приложение на устройстве с шириной экрана 375px.', expected: 'Все UI-элементы адаптированы под мобильный экран.' },
+        { action: 'Прокрутить страницу до конца.', expected: 'Горизонтальная прокрутка отсутствует, контент не обрезан.' },
+      ],
+    },
+  ];
+
+  let mockCases = originalCases.map(tc => ({...tc, steps: tc.steps.map(s => ({...s}))}));
+
+  const priorityMap = {
+    highest_priority: ['highest_priority', 'badge-highest'],
+    high_priority:    ['high_priority',    'badge-high'],
+    medium_priority:  ['medium_priority',  'badge-medium'],
+    low_priority:     ['low_priority',     'badge-low'],
+  };
+
+  // ── Рендер карточки ──
+  function renderCard(tc, i, jiraId) {
+    const [label, cls] = priorityMap[tc.priority];
+    const titleHtml = jiraId ? `<span class="card-title-prefix">[${jiraId}]</span> ${tc.title}` : tc.title;
+
+    const preconditionsHtml = tc.preconditions.length ? `
+      <div class="card-section-label preconditions-label">Предварительные условия</div>
+      <div class="preconditions" contenteditable="false" spellcheck="false">${tc.preconditions.map((p, n) => `${n + 1}. ${p}`).join('\n')}</div>` : '';
+
+    const stepsHtml = tc.steps.map((s, n) => `
+      <div class="step-wrap">
+        <div class="step">
+          <div class="step-n">${n + 1}</div>
+          <span contenteditable="false" spellcheck="false">${s.action}</span>
+        </div>
+        ${s.expected ? `
+        <div class="step-expected">
+          <div class="step-expected-label">Ожидаемый результат</div>
+          <div class="step-expected-text" contenteditable="false" spellcheck="false">${s.expected}</div>
+        </div>` : ''}
+      </div>`).join('');
+
+    return `<div class="card" style="animation-delay:${i*0.08}s">
+      <div class="card-inner">
+        <div class="card-header">
+          <div class="card-id">${tc.id}</div>
+          <span class="badge ${cls}">${label}</span>
+        </div>
+        <div class="card-body">
+          <div class="card-title" contenteditable="false" spellcheck="false">${titleHtml}</div>
+          ${preconditionsHtml}
+          <div class="card-section-label scenario">Сценарий</div>
+          <div class="steps">${stepsHtml}</div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  // ── Markdown ──
+  function cardToMarkdown(tc, jiraId) {
+    const title = jiraId ? `[${jiraId}] ${tc.title}` : tc.title;
+    let md = `**${title}**\n\n`;
+    if (tc.preconditions.length) {
+      md += `**Предварительные условия**\n`;
+      tc.preconditions.forEach((p, i) => md += `${i + 1}. ${p}\n`);
+      md += '\n';
+    }
+    md += `**Сценарий**\n`;
+    tc.steps.forEach((s, i) => {
+      md += `${i + 1}. ${s.action}\n`;
+      if (s.expected) md += `   > Ожидаемый результат: ${s.expected}\n`;
+    });
+    return md.trim();
+  }
+
+  function parseMarkdown(md, tc) {
+    const lines = md.split('\n');
+    let title = tc.title;
+    let preconditions = [];
+    let steps = [];
+    let mode = null;
+    let currentStep = null;
+
+    for (let line of lines) {
+      line = line.trim();
+      if (!line) continue;
+
+      // Заголовок
+      if (line.startsWith('**') && line.endsWith('**') && !line.includes('Предварительные') && !line.includes('Сценарий')) {
+        title = line.replace(/\*\*/g, '').replace(/^\[.*?\]\s*/, '');
+        continue;
+      }
+
+      if (line === '**Предварительные условия**') { mode = 'pre'; continue; }
+      if (line === '**Сценарий**') { mode = 'steps'; continue; }
+
+      if (mode === 'pre') {
+        const m = line.match(/^\d+\.\s+(.+)/);
+        if (m) preconditions.push(m[1]);
+      }
+
+      if (mode === 'steps') {
+        const stepMatch = line.match(/^\d+\.\s+(.+)/);
+        if (stepMatch) {
+          if (currentStep) steps.push(currentStep);
+          currentStep = { action: stepMatch[1], expected: null };
+        } else if (line.startsWith('>') && currentStep) {
+          currentStep.expected = line.replace(/^>\s*Ожидаемый результат:\s*/, '');
+        }
+      }
+    }
+    if (currentStep) steps.push(currentStep);
+
+    return {
+      ...tc,
+      title: title || tc.title,
+      preconditions: preconditions.length ? preconditions : tc.preconditions,
+      steps: steps.length ? steps : tc.steps,
+    };
+  }
+  function toggleEditMode() {
+    isEditMode = !isEditMode;
+    const area = document.getElementById('resultsArea');
+    const editIcon = document.getElementById('editIcon');
+    const editLabel = document.getElementById('editLabel');
+    const exportBtn = document.getElementById('exportBtn');
+
+    if (isEditMode) {
+      const jiraId = extractJiraId(document.getElementById('jira').value);
+      area.innerHTML = mockCases.map((tc, i) => {
+        const [label, cls] = priorityMap[tc.priority];
+        return `
+        <div class="card-markdown" style="animation-delay:${i*0.08}s">
+          <div class="card-markdown-header">
+            <div class="card-markdown-header-left">
+              <div class="card-markdown-id">${tc.id}</div>
+              <span class="md-badge">Markdown-редактор</span>
+            </div>
+            <span class="badge ${cls}">${label}</span>
+          </div>
+          <textarea class="card-markdown-editor" spellcheck="false">${cardToMarkdown(tc, jiraId)}</textarea>
+        </div>`;
+      }).join('');
+
+      area.querySelectorAll('.card-markdown-editor').forEach(ta => {
+        ta.style.height = '0';
+        ta.style.height = ta.scrollHeight + 'px';
+        ta.addEventListener('input', () => {
+          ta.style.height = '0';
+          ta.style.height = ta.scrollHeight + 'px';
+        });
+      });
+
+      editIcon.innerHTML = '<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>';
+      editLabel.textContent = 'Режим просмотра';
+      exportBtn.disabled = true;
+      setInputsDisabled(true);
+      document.getElementById('generateBtn').disabled = true;
+      document.getElementById('resetBtn').disabled = true;
+      document.querySelectorAll('.input-clear').forEach(btn => { btn.disabled = true; });
+
+    } else {
+      // Сохраняем отредактированные данные
+      const editors = area.querySelectorAll('.card-markdown-editor');
+      editors.forEach((ta, i) => {
+        mockCases[i] = parseMarkdown(ta.value, mockCases[i]);
+      });
+
+      const jiraId = extractJiraId(document.getElementById('jira').value);
+      area.innerHTML = mockCases.map((tc, i) => renderCard(tc, i, jiraId)).join('');
+      editIcon.innerHTML = '<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>';
+      editLabel.textContent = 'Режим редактирования';
+      exportBtn.disabled = false;
+      setInputsDisabled(false);
+      updateBtn();
+      document.getElementById('resetBtn').disabled = false;
+    }
+  }
+
+  // ── Сброс ──
+  function resetResults() {
+    document.getElementById('resultsArea').style.display = 'none';
+    document.getElementById('emptyState').style.display = 'flex';
+    document.getElementById('editBtn').disabled = true;
+    document.getElementById('exportBtn').disabled = true;
+    document.getElementById('resetBtn').style.display = 'none';
+    document.getElementById('countBadge').textContent = '(0)';
+    isEditMode = false;
+    document.getElementById('editIcon').innerHTML = '<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>';
+    document.getElementById('editLabel').textContent = 'Режим редактирования';
+  }
+
+  // ── Модалка ──
+  function startExport() {
+    const modal = document.querySelector('.modal');
+    modal.style.height = modal.offsetHeight + 'px';
+
+    document.getElementById('modalLoading').style.display = 'flex';
+    document.getElementById('doExportBtn').disabled = true;
+    document.getElementById('modalCancelBtn').disabled = true;
+    document.querySelector('.modal-close').disabled = true;
+    document.querySelectorAll('#exportModal .input-clear').forEach(btn => btn.disabled = true);
+
+    setTimeout(() => {
+      closeModal();
+      modal.style.height = '';
+      document.getElementById('modalLoading').style.display = 'none';
+      document.getElementById('modalCancelBtn').disabled = false;
+      document.querySelector('.modal-close').disabled = false;
+    }, 2000);
+  }
+
+  function openModal() {
+    ['exportComponent','exportPage','exportFeature'].forEach(id => {
+      document.getElementById(id).value = '';
+      const btn = document.getElementById(id).parentElement.querySelector('.input-clear');
+      btn.classList.remove('visible');
+    });
+    document.getElementById('doExportBtn').disabled = true;
+    document.getElementById('exportModal').classList.add('visible');
+  }
+
+  function closeModal() {
+    document.getElementById('exportModal').classList.remove('visible');
+  }
+
+  function updateExportBtn() {
+    const allFilled = ['exportComponent','exportPage','exportFeature'].every(id => document.getElementById(id).value.trim());
+    document.getElementById('doExportBtn').disabled = !allFilled;
+  }
+
+  function toggleModalClear(input) {
+    const btn = input.parentElement.querySelector('.input-clear');
+    if (input.value.length > 0) {
+      btn.classList.add('visible');
+      btn.disabled = false;
+    } else {
+      btn.classList.remove('visible');
+    }
+  }
+
+  function clearModalInput(id) {
+    const input = document.getElementById(id);
+    input.value = '';
+    toggleModalClear(input);
+    updateExportBtn();
+    input.focus();
+  }
+
+  document.getElementById('exportModal').addEventListener('click', function(e) {
+    if (e.target === this) closeModal();
+  });
+
+  document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') closeModal();
+  });
+
+  // ── Генерация ──
+  function generate() {
+    mockCases = originalCases.map(tc => ({...tc, preconditions: [...tc.preconditions], steps: tc.steps.map(s => ({...s}))}));
+    document.getElementById('emptyState').style.display = 'none';
+    document.getElementById('resultsArea').style.display = 'none';
+    document.getElementById('loadingState').style.display = 'flex';
+    document.getElementById('generateBtn').disabled = true;
+    document.getElementById('editBtn').disabled = true;
+    document.getElementById('exportBtn').disabled = true;
+    document.getElementById('countBadge').textContent = '(0)';
+    setInputsDisabled(true);
+
+    setTimeout(() => {
+      document.getElementById('loadingState').style.display = 'none';
+      const area = document.getElementById('resultsArea');
+      const jiraId = extractJiraId(document.getElementById('jira').value);
+      area.innerHTML = mockCases.map((tc,i) => renderCard(tc,i,jiraId)).join('');
+      area.style.display = 'flex';
+      document.getElementById('generateBtn').disabled = false;
+      document.getElementById('editBtn').disabled = false;
+      document.getElementById('exportBtn').disabled = false;
+      setInputsDisabled(false);
+      document.getElementById('countBadge').textContent = `(${mockCases.length})`;
+      document.getElementById('resetBtn').style.display = 'flex';
+      document.getElementById('resetBtn').disabled = false;
+    }, 1800);
+  }
+</script>
+
+</body>
+</html>

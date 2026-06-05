@@ -1,0 +1,34 @@
+export interface ModelCapabilities {
+  /** Supports OpenAI-style response_format={type:"json_schema",...} */
+  jsonSchema: boolean;
+  /** Supports response_format={type:"json_object"} */
+  jsonObject: boolean;
+  /** Supports vision (image_url parts) */
+  vision: boolean;
+}
+
+/**
+ * Note: aitunnel.ru proxies many providers but currently does NOT pass through
+ * `response_format: json_schema` (returns 400). So we never use jsonSchema here
+ * — strict JSON shape is enforced via system-prompt instruction + jsonrepair.
+ */
+const CAPS: Record<string, ModelCapabilities> = {
+  "gpt-4.1-mini": { jsonSchema: false, jsonObject: true, vision: true },
+  "gpt-4.1": { jsonSchema: false, jsonObject: true, vision: true },
+  "gpt-4o-mini": { jsonSchema: false, jsonObject: true, vision: true },
+  "gpt-4o": { jsonSchema: false, jsonObject: true, vision: true },
+  "gpt-4-turbo": { jsonSchema: false, jsonObject: true, vision: true },
+  "claude-3.5-sonnet": { jsonSchema: false, jsonObject: false, vision: true },
+  "claude-3-opus": { jsonSchema: false, jsonObject: false, vision: true },
+  "deepseek-r1": { jsonSchema: false, jsonObject: true, vision: false },
+  "deepseek-chat": { jsonSchema: false, jsonObject: true, vision: false },
+};
+
+export function capabilitiesFor(model: string): ModelCapabilities {
+  const normalized = model.toLowerCase();
+  for (const [key, caps] of Object.entries(CAPS)) {
+    if (normalized.startsWith(key)) return caps;
+  }
+  // Conservative default: json_object only, no vision.
+  return { jsonSchema: false, jsonObject: true, vision: false };
+}

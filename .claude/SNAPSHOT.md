@@ -1,0 +1,127 @@
+# Project Snapshot
+
+## Текущее состояние
+
+**Статус:** MVP работает end-to-end. Генерация кейсов разложена на трёхстадийный LLM-пайплайн (Plan → Generate → Critique, v3-промпты); промежуточный `RequirementsSpec` персистится в `Job.planSpec` для отладки качества. Allure TestOps экспорт реальный и проверен на боевом проекте (id=35): кейсы создаются с CF (Component/Page/Feature, включая системные с negative cfId), шаги в Allure v2-формате (legacy → migrate). CF-комбобоксы подтягивают валидные значения из Allure API. Mock-fallback при отсутствии `ALLURE_*` env.
+**Последнее обновление:** 2026-05-26T13:50:00Z
+
+## Архитектура
+
+Монорепо pnpm workspaces:
+- `apps/api` — Fastify + Prisma + Postgres + LLM-клиент (`openai` SDK с `baseURL: https://api.aitunnel.ru/v1/`)
+- `apps/web` — Vite + React 18 + TS + Zustand
+- `packages/shared` — zod-схемы (TestCase, Job, JobSummary, Sources, Allure, ProgressEvent)
+- `docker-compose.yml` — Postgres 16 (порт 5433, юзер `tk`)
+
+## Реализованная функциональность
+
+### Backend
+- `POST /api/generate[?mock=1]` — создаёт `Job`, оркестрирует pipeline в фоне, возвращает `jobId`.
+- `GET /api/jobs` — список всех job (jiraKey, status, caseCount, createdAt, sort desc, limit 100).
+- `GET /api/jobs/:id` — job + кейсы + `planSpec` (структурированный результат Plan-стадии, JSON; null до завершения Plan).
+- `GET /api/jobs/:id/events` — SSE-стрим прогресса (status / log / done / error).
+- `DELETE /api/jobs/:id` — каскадно удаляет job + кейсы.
+- `PUT /api/test-cases/:externalId` — сохранить отредактированный кейс.
+- `DELETE /api/test-cases/:externalId` — удалить кейс.
+- `POST /api/export/allure` — реальный экспорт. Три шага на каждый кейс: `POST /testcase` → `POST /testcase/{id}/cfv` (одним массивом для всех CF) → `POST /testcase/{id}/scenario` → `POST /testcase/{id}/migrate` (legacy → v2 tree-format). Если `ALLURE_*` env не заданы — mock-fallback.
+- `GET /api/allure/cf-values?field=component|page|feature&q=...` — прокси к Allure CF values. Wide-page fetch (size=200) + локальный фильтр, `q` обрезается до 200 символов. 503 при отсутствии конфигурации.
+- `GET /api/health` — `{ok:true}`.
+
+### Pipeline (apps/api/src/services/pipeline.ts)
+1. `Promise.allSettled` для Jira (REST + ADF→text) и Confluence (storage→md через turndown).
+2. Если есть Figma URL — `nodes` API → `images` API → скачивание PNG → ресайз `sharp` до `FIGMA_MAX_WIDTH` → base64.
+3. Делегирует `generateTestCases(...)` из `services/generation.service.ts` (трёхстадийный LLM-цикл, см. ниже).
+4. Персист кейсов в Postgres, emit `done` в SSE-канал.
+
+### LLM-генерация: Plan → Generate → Critique (apps/api/src/services/generation.service.ts)
+- **Stage 1 — Plan** (vision, t=0.2, ~2500 tok): получает Jira+Figma как multi-modal, извлекает `RequirementsSpec` (zod-схема в `prompts/v3/types.ts`): `feature_summary`, `in_scope`/`out_of_scope`, `actors`, `entry_points`, `ui_elements`, `rules[].boundaries`, `prohibitions`, `state_transitions`, `open_questions`. Спека сохраняется в `Job.planSpec` сразу после стадии (диагностика качества Plan).
+- **Stage 2 — Generate** (text only, t=0.4): получает только `RequirementsSpec` (без картинок), генерирует `TestCase[]` строго по содержимому спеки. Запрещено добавлять «зеркальные» границы, не описанные в `spec.rules[*].boundaries`.
+- **Stage 3 — Critique** (text only, t=0.2): получает `RequirementsSpec + cases`, возвращает финальный массив: нормализует ID, разбивает неатомарные кейсы, удаляет out-of-scope и зеркальные границы, добивает покрытие. Graceful degradation: при падении использует результат Stage 2 + log «Critique skipped».
+- SSE: статус остаётся одним (`calling_llm`); внутри публикуются три log-event: `Plan: rules=…`, `Generate: N кейсов`, `Critique: A → B (+x −y)`.
+- `LLMClient.generateStructured` через `AiTunnelClient`: `json_object` (aitunnel не пропускает `json_schema`), `jsonrepair` fallback, OpenAI `APIError` → подробный текст ошибки. `ZodType<T, any, any>` в опциях позволяет схемам с `.default()`.
+- Старые промпты `prompts/v1/` и `prompts/v2/` оставлены на диске как fallback / референс.
+
+### Frontend
+- Layout прототипа портирован 1:1 (`apps/web/src/styles.css`).
+- **Sidebar**: поля Jira/Confluence/Figma с очисткой и блокировкой при busy/edit.
+- **Tabs в шапке правой панели**: «Тест-кейсы (N) | История».
+- **Результаты**: `TestCaseCard` (просмотр) и `MarkdownCard` (edit-mode с autosize textarea).
+- **Per-card actions**:
+  - view-mode — иконка-копия (Clipboard API + `execCommand` fallback) → toast «Тест-кейс скопирован».
+  - edit-mode — иконка-крестик → `DELETE /api/test-cases/:id` → toast «Тест-кейс удалён».
+- **Save**: при выходе из edit-mode массовый `PUT` только для реально изменённых (JSON diff) → toast «Сохранено изменений: N».
+- **HistoryView**: список карточек с jiraKey/status/caseCount/relative time, клик → подгружает в текущий view, корзина → `DELETE /api/jobs/:id`.
+- **Toast-стек** в нижнем правом, TTL 3.5с, success/error.
+- **`?mock=1`** в URL — UI без обращения к LLM (4 фикс-кейса).
+- Zustand-стор: `sources / status / cases / editMode / view / history / toasts`.
+- API-клиент: `Content-Type` шлётся только при наличии body (DELETE не падает на Fastify).
+
+## Что протестировано на реальных данных
+
+### YP-4805 (трёхстадийный pipeline, gpt-4o)
+- ✅ Plan извлёк 4 правила (после правки промпта корректно разбивает составные ограничения: «дата в будущем И ≤ 10 лет» → FR-2 и FR-3, каждый со своей тройкой границ).
+- ✅ Generate выдаёт ровно по 3 кейса на каждое числовое правило (−1 / ровно / +1), не добавляет зеркальных границ, которых нет в спеке.
+- ✅ Critique нормализует ID, не правит то, что уже соответствует спеке.
+- ✅ Финальное покрытие: 14 кейсов (доступ, тройки границ для трёх правил, запрет редактирования, happy-path, state_transition «скрытие текста»).
+- ✅ Latency ~240–300 с; planSpec появляется в БД после Plan-стадии.
+
+### YP-4675 (регрессия, узкая задача)
+- ✅ Jira: загрузка ADF-описания.
+- ✅ Figma: рендер фрейма `Чаты / 938:142101` → vision (терминология совпадает с макетом).
+- ✅ 4 атомарных кейса, покрытие соответствует меньшему скоупу спеки.
+
+### A/B gpt-4o vs gpt-4.1-mini (YP-4805, идентичная спека)
+
+| Метрика | gpt-4o | gpt-4.1-mini |
+|---|---|---|
+| Кейсов | 10 | **19** |
+| Rules в planSpec | 6 | **10** |
+| Tokens total | 59 533 | **36 358** (−39%) |
+| Latency | ~240-300 с | **211 с** |
+| Email split-by-class | 1 общий кейс | **4 отдельных** (без @, без домена, с пробелами, с кириллицей) |
+| Required-field split | нет | **3 отдельных** (Почта / Письмо / Дата) |
+
+YP-4675 регрессия на mini: **15 кейсов за 120 с / 26 420 токенов** против 4 на gpt-4o.
+
+YP-4851 Confluence smoke (mini, Jira + Confluence + Figma): страница успешно подгружена, Plan извлёк 18 rules / 9 state_transitions / 6 open_questions (vs 3/2/0 без Confluence). 20 итоговых кейсов, 35 889 токенов, Critique удалил 1 дубль.
+
+Вывод: **gpt-4.1-mini даёт более полное покрытие, дешевле и быстрее**. Рекомендуется переключить default в UI на mini; для премиум-задач оставить gpt-4o как вариант.
+
+### Прочее
+- ✅ SSE: статусы `fetching_sources → rendering_figma → calling_llm → persisting → done` + log-events стадий.
+- ✅ UI: история, открытие записи, edit-mode с удалением, save toast «Сохранено изменений: N», копирование.
+- ✅ Allure TestOps (horoschool.qatools.cloud, project 35): экспорт кейса с тремя CF (Component/Page/Feature, в т.ч. системные с cfId=-2/-4) и шагами в новом Allure v2-формате (без банера «Обновить сценарий»).
+
+## Известные ограничения / технический долг
+
+- Allure-клиент: CF-list кеш in-memory 5 мин; auth-probe (Api-Token → Bearer) один раз на инстанс; `findCfValueByName` грузит первые 500 значений CF — для CF с тысячами значений возможны промахи.
+- Allure API недокументирован публично — рецепт восстановлен curl-пробами против hosted qatools.cloud; на других инсталляциях shape может отличаться (особенно `/cf` array vs Spring Page).
+- UI отдельно тостит mock-экспорт от реального; ошибки Allure выводятся в toast + `console.error`.
+- Confluence прогон на реальной странице YP-4851 прошёл успешно (см. секцию A/B / реальные данные).
+- Нет unit-тестов (vitest установлен, тесты не написаны: `markdown` round-trip, `parseJiraKey`, `adfToText`, `parseFigmaUrl`, `AiTunnelClient`).
+- ESLint/Biome не настроены, `lint`-скрипты пустые.
+- Job registry — in-memory; при рестарте API SSE-стримы по старым job'ам недоступны (UI fallback на `GET /api/jobs/:id`).
+- Aitunnel принципиально не пропускает `response_format: json_schema` (отмечено в `apps/api/src/llm/models.ts`).
+
+## Запуск локально
+
+```bash
+cp .env.example .env  # затем заполнить токены (включая ALLURE_*)
+docker compose up -d postgres
+cp .env apps/api/.env  # только для prisma CLI; api dev сам подхватит корневой .env
+pnpm install
+pnpm --filter @tk/api exec prisma migrate dev
+pnpm dev           # параллельно поднимает api (:3000) и web (:5173)
+# http://localhost:5173/        — реальный режим (нужны токены)
+# http://localhost:5173/?mock=1 — UI без LLM/Jira/Figma
+```
+
+## Следующие шаги
+
+1. Unit-тесты на: `lib/markdown` round-trip, `parseJiraKey`, `adfToText`, `parseFigmaUrl`, `AiTunnelClient.generateStructured`, `AllureClient`, `generateTestCases` оркестратор (с замоканным LLMClient).
+2. Confluence smoke на реальной странице.
+3. Кеш Figma PNG в Postgres (сейчас перерендер при каждом запросе).
+4. UI-вьюер `planSpec` (для QA-лида: «что система поняла из задачи» перед/после генерации).
+5. PUT `/api/jobs/:id/plan-spec` + перезапуск только Generate+Critique без повторного Plan — для ручной коррекции спеки и быстрых итераций без Figma-токенов.
+6. Усиление Plan под узкие задачи: явно тянуть состояния из `ui_elements` как entry-точки тестирования, когда rules мало.
+7. Перенос job registry на BullMQ + Redis (когда появится multi-user / нужно переживать рестарт).
