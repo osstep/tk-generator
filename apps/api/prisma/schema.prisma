@@ -1,0 +1,51 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Job {
+  id            String     @id @default(uuid())
+  status        String     @default("pending")
+  jiraUrl       String
+  confluenceUrl String?
+  figmaUrl      String?
+  error         String?
+  planSpec      Json?
+  tokenUsage    Json?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+  testCases     TestCase[]
+  sources       Source[]
+}
+
+model TestCase {
+  id             String   @id @default(uuid())
+  externalId     String
+  job            Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  jobId          String
+  title          String
+  priority       String
+  preconditions  String[] @default([])
+  steps          Json
+  position       Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([jobId])
+}
+
+model Source {
+  id        String   @id @default(uuid())
+  job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  jobId     String
+  type      String
+  url       String
+  payload   Json
+  createdAt DateTime @default(now())
+
+  @@index([jobId])
+}

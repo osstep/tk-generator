@@ -1,0 +1,43 @@
+import type { FastifyInstance } from "fastify";
+import { GenerateRequestSchema } from "@tk/shared";
+import { runPipeline } from "../services/pipeline.js";
+import { createJobChannel } from "../services/jobRegistry.js";
+import type { Config } from "../config.js";
+import type { LLMClient } from "../llm/LLMClient.js";
+
+interface RouteDeps {
+  config: Config;
+  llm: LLMClient;
+}
+
+export async function registerGenerateRoute(app: FastifyInstance, deps: RouteDeps) {
+  app.post("/api/generate", async (req, reply) => {
+    const parsed = GenerateRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    const { jiraUrl, confluenceUrl, figmaUrl } = parsed.data;
+
+    const useMocks = (req.query as Record<string, string> | undefined)?.mock === "1";
+
+    const job = await app.prisma.job.create({
+      data: {
+        status: "pending",
+        jiraUrl,
+        confluenceUrl: confluenceUrl ?? null,
+        figmaUrl: figmaUrl ?? null,
+      },
+    });
+    createJobChannel(job.id);
+
+    // Fire and forget — pipeline emits SSE events and persists results.
+    void runPipeline(job.id, parsed.data, {
+      prisma: app.prisma,
+      config: deps.config,
+      llm: deps.llm,
+      useMocks,
+    });
+
+    return reply.code(202).send({ jobId: job.id });
+  });
+}

@@ -1,0 +1,64 @@
+# Claude Code — personal files (never committed)
+.claude/settings.local.json
+.claude/logs/
+.claude/.tool-counter
+CLAUDE.local.md
+
+# Framework metafiles — for public/shared repos (repo_access=public or private-shared)
+# Uncomment these lines if your project is shared with others:
+# >>> framework-public-ignore
+# .claude/
+# CLAUDE.md
+# manifest.md
+# AGENTS.md
+# experiments/
+# drafts/
+# scratch/
+# analysis/
+# research/
+# notes/
+# <<< framework-public-ignore
+
+# Environment
+.env
+.env.local
+.env.production
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Dependencies
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Build
+dist/
+dist-release/
+build/
+*.egg-info/
+.vite/
+.turbo/
+*.tsbuildinfo
+
+# pnpm
+.pnpm-store/
+
+# Prisma
+apps/api/prisma/migrations/dev.db*
+
+# Test artifacts
+test-results/
+playwright-report/
+coverage/
+.pytest_cache/
+
+# Database (local development)
+*.db
+*.sqlite
+*.sqlite3
+.handoffs/local/
+.handoffs/*.local.md
