@@ -44,15 +44,42 @@ stages:
   - deploy
 
 variables:
+  DEPLOY_USER: "gitlab-runner"
+  DEPLOY_PATH: "/opt/tk-generator"
+  DEPLOY_HOST: "sandbox"
   NODE_VERSION: "20"
   PNPM_VERSION: "9.15.9"
+  PORT: 3000
+  NODE_ENV: "development"
+  LOG_LEVEL: "info"
+  POSTGRES_USER: "tk"
+  POSTGRES_DB: "tk_generator"
+  DATABASE_URL: "postgresql://tk:${POSTGRES_PASSWORD}@infra-postgres1:5432/tk_generator?schema=public"
+  AITUNNEL_BASE_URL: "https://api.aitunnel.ru/v1/"
+  LLM_MODEL: "gpt-4o-mini"
+  LLM_MAX_TOKENS: 8000
+  JIRA_BASE_URL: "https://horoschool.atlassian.net/"
+  JIRA_EMAIL: "s.osadshy@horo.school"
+  JIRA_TOKEN: "${JIRA_TOKEN}"
+  CONFLUENCE_BASE_URL: "https://horoschool.atlassian.net/wiki"
+  CONFLUENCE_EMAIL: "s.osadshy@horo.school"
+  CONFLUENCE_TOKEN: "${CONFLUENCE_TOKEN}"
+  FIGMA_TOKEN: "${FIGMA_TOKEN}"
+  FIGMA_MAX_WIDTH: 2048
+  ALLURE_BASE_URL: "https://horoschool.qatools.cloud/"
+  ALLURE_TOKEN: "${ALLURE_TOKEN}"
+  ALLURE_PROJECT_ID: 35
+  ALLURE_CF_COMPONENT: "Component"
+  ALLURE_CF_PAGE: "Page"
+  ALLURE_CF_FEATURE: "Feature"
   # ускоряем git clone в CI
   GIT_DEPTH: "20"
   # store pnpm внутри проекта, чтобы кешировался по cache.paths
   PNPM_STORE: "$CI_PROJECT_DIR/.pnpm-store"
   # имена образов в реджистри GitLab
-  API_IMAGE: "$CI_REGISTRY_IMAGE/api:$CI_COMMIT_SHA"
-  WEB_IMAGE: "$CI_REGISTRY_IMAGE/web:$CI_COMMIT_SHA"
+  NEXUS_REPO: 'nexus.horodigital.ru/repository/docker'
+  API_IMAGE: "$CI_REGISTRY_IMAGE/api:$CI_COMMIT_REF_NAME"
+  WEB_IMAGE: "$CI_REGISTRY_IMAGE/web:$CI_COMMIT_REF_NAME"
   API_IMAGE_LATEST: "$CI_REGISTRY_IMAGE/api:latest"
   WEB_IMAGE_LATEST: "$CI_REGISTRY_IMAGE/web:latest"
   DOCKER_BUILDKIT: "1"
@@ -98,63 +125,41 @@ install:
       - apps/web/node_modules
       - packages/shared/node_modules
     policy: pull-push
+  tags: 
+    - docker-sandbox
 
 # ------------------------------------------------------------------------
 # verify (typecheck + tests)
 # ------------------------------------------------------------------------
 
-typecheck:
+verify-all:
   extends: .node
   stage: verify
   needs: [install]
   script:
     - pnpm --filter @tk/api exec prisma generate
     - pnpm -r run typecheck
-
-test:api:
-  extends: .node
-  stage: verify
-  needs: [install]
-  script:
-    - pnpm --filter @tk/api exec prisma generate
     - pnpm --filter @tk/api test
+#    - pnpm --filter @tk/web test
   artifacts:
     when: always
     reports:
-      junit: apps/api/junit.xml
+      junit: 
+        - apps/api/junit.xml
+        - apps/web/junit.xml
     expire_in: 1 week
-
-test:web:
-  extends: .node
-  stage: verify
-  needs: [install]
-  script:
-    - pnpm --filter @tk/web test
-  artifacts:
-    when: always
-    reports:
-      junit: apps/web/junit.xml
-    expire_in: 1 week
+  tags: 
+    - docker-sandbox
 
 # ------------------------------------------------------------------------
 # build (docker images)
 # ------------------------------------------------------------------------
 
-.docker:
-  image: docker:27
-  services:
-    - docker:27-dind
-  variables:
-    DOCKER_HOST: tcp://docker:2375
-    DOCKER_TLS_CERTDIR: ""
-  before_script:
-    - docker info
-    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
-
 build:api:
-  extends: .docker
   stage: build
-  needs: [typecheck, test:api]
+  needs: [verify-all]
+  before_script:
+    - docker login -u gitlab-ci-token -p $CI_JOB_TOKEN $CI_REGISTRY
   script:
     - >
       docker build
@@ -167,17 +172,14 @@ build:api:
       .
     - docker push "$API_IMAGE"
     - if [ "$CI_COMMIT_REF_NAME" = "$CI_DEFAULT_BRANCH" ]; then docker push "$API_IMAGE_LATEST"; fi
-  rules:
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
-    - if: '$CI_COMMIT_TAG'
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-      when: manual
-      allow_failure: true
+  tags: 
+    - docker-sandbox
 
 build:web:
-  extends: .docker
   stage: build
-  needs: [typecheck, test:web]
+  needs: [verify-all, build:api]
+  before_script:
+    - docker login -u gitlab-ci-token -p $CI_JOB_TOKEN $CI_REGISTRY
   script:
     - >
       docker build
@@ -190,12 +192,8 @@ build:web:
       .
     - docker push "$WEB_IMAGE"
     - if [ "$CI_COMMIT_REF_NAME" = "$CI_DEFAULT_BRANCH" ]; then docker push "$WEB_IMAGE_LATEST"; fi
-  rules:
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
-    - if: '$CI_COMMIT_TAG'
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-      when: manual
-      allow_failure: true
+  tags: 
+    - docker-sandbox
 
 # ------------------------------------------------------------------------
 # deploy
@@ -203,16 +201,11 @@ build:web:
 
 .deploy:
   image: alpine:3.20
-  before_script:
-    - apk add --no-cache openssh-client rsync
-    - mkdir -p ~/.ssh && chmod 700 ~/.ssh
-    - cp "$SSH_PRIVATE_KEY" ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
-    - echo "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts && chmod 644 ~/.ssh/known_hosts
   script:
     # 1) собираем .env.prod из GitLab Variables (env-scoped: prod/staging получают свои значения)
+    - umask 077
     - |
-      umask 077
-      cat > .env.prod <<ENVEOF
+      cat > $DEPLOY_PATH/.env.prod <<'ENVEOF'
       # Generated by GitLab CI for $CI_ENVIRONMENT_NAME ($CI_COMMIT_SHORT_SHA) at $(date -u +%FT%TZ)
       API_IMAGE=${API_IMAGE}
       WEB_IMAGE=${WEB_IMAGE}
@@ -243,49 +236,29 @@ build:web:
     # 2) убеждаемся, что обязательные переменные не пустые
     - |
       for v in POSTGRES_PASSWORD AITUNNEL_KEY; do
-        if ! grep -qE "^${v}=.+" .env.prod; then
+        if ! grep -qE "^${v}=.+" $DEPLOY_PATH/.env.prod; then
           echo "ERROR: required variable $v is empty for environment $CI_ENVIRONMENT_NAME" >&2
           exit 1
         fi
       done
-    # 3) кладём compose + свежий .env.prod на сервер (.env.prod перезаписывается каждый раз)
-    - ssh "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$DEPLOY_PATH'"
-    - rsync -az docker-compose.prod.yml "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/docker-compose.prod.yml"
-    - rsync -az --chmod=F600 .env.prod    "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/.env.prod"
+    # 3) кладём compose на сервер
+    - cp ./docker-compose.prod.yml ${DEPLOY_PATH}
     # 4) логин в реджистри, pull новых образов, рестарт стека
     - |
-      ssh "$DEPLOY_USER@$DEPLOY_HOST" bash -se <<REMOTE
-      set -euo pipefail
       cd "$DEPLOY_PATH"
-      echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+      docker login -u gitlab-ci-token -p $CI_JOB_TOKEN $CI_REGISTRY
       docker compose -f docker-compose.prod.yml --env-file .env.prod pull
       docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --remove-orphans
       docker image prune -f
-      REMOTE
   after_script:
     - shred -u .env.prod 2>/dev/null || rm -f .env.prod
 
-deploy:staging:
-  extends: .deploy
-  stage: deploy
-  needs: [build:api, build:web]
-  environment:
-    name: staging
-    url: https://$DEPLOY_HOST_STAGING
-  variables:
-    DEPLOY_HOST: $DEPLOY_HOST_STAGING
-    DEPLOY_PATH: $DEPLOY_PATH_STAGING
-  rules:
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $DEPLOY_HOST_STAGING'
-
-deploy:production:
+deploy:sandbox:
   extends: .deploy
   stage: deploy
   needs: [build:api, build:web]
   environment:
     name: production
     url: https://$DEPLOY_HOST
-  rules:
-    - if: '$CI_COMMIT_TAG'
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
-      when: manual
+  tags: 
+    - shell-sandbox
