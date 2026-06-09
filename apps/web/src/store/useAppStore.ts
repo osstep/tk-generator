@@ -54,6 +54,8 @@ interface AppState {
 
   reset: () => void;
   generate: (opts?: { mock?: boolean }) => Promise<void>;
+  attachToJob: (jobId: string) => void;
+  regenerateFromSpec: () => Promise<void>;
 }
 
 let toastSeq = 0;
@@ -223,35 +225,77 @@ export const useAppStore = create<AppState>((set, get) => ({
         { mock: useMock },
       );
       set({ jobId: res.jobId });
-
-      api.subscribeJobEvents(res.jobId, (event) => {
-        if (event.type === "status") {
-          set({ status: event.status });
-        } else if (event.type === "log") {
-          set((s) => ({ logs: [...s.logs, event.message] }));
-          // Refetch planSpec / tokenUsage on stage-completion log messages.
-          if (
-            event.message.startsWith("Plan:") ||
-            event.message.startsWith("Generate:") ||
-            event.message.startsWith("Critique:") ||
-            event.message.startsWith("Tokens total:")
-          ) {
-            void get().refreshJobMeta();
-          }
-        } else if (event.type === "done") {
-          set({ status: "done", cases: event.testCases });
-          void get().refreshJobMeta();
-          get().showToast(`Сгенерировано тест-кейсов: ${event.testCases.length}`);
-        } else if (event.type === "error") {
-          set({ status: "failed", error: event.message });
-          get().showToast("Ошибка генерации", "error");
-        }
-      });
+      get().attachToJob(res.jobId);
     } catch (err) {
       set({
         status: "failed",
         error: err instanceof Error ? err.message : String(err),
       });
+    }
+  },
+
+  attachToJob(jobId) {
+    api.subscribeJobEvents(jobId, (event) => {
+      if (event.type === "status") {
+        set({ status: event.status });
+      } else if (event.type === "log") {
+        set((s) => ({ logs: [...s.logs, event.message] }));
+        if (
+          event.message.startsWith("Plan:") ||
+          event.message.startsWith("Generate:") ||
+          event.message.startsWith("Critique:") ||
+          event.message.startsWith("Tokens total:")
+        ) {
+          void get().refreshJobMeta();
+        }
+      } else if (event.type === "done") {
+        set({ status: "done", cases: event.testCases });
+        void get().refreshJobMeta();
+        get().showToast(`Сгенерировано тест-кейсов: ${event.testCases.length}`);
+      } else if (event.type === "error") {
+        set({ status: "failed", error: event.message });
+        get().showToast("Ошибка генерации", "error");
+      }
+    });
+  },
+
+  async regenerateFromSpec() {
+    const { jobId } = get();
+    if (!jobId) return;
+    set({
+      status: "pending",
+      cases: [],
+      error: null,
+      logs: [],
+      editMode: false,
+      view: "current",
+    });
+    try {
+      const { jobId: newId } = await api.regenerateFromSpec(jobId);
+      try {
+        const job = await api.getJob(newId);
+        set({
+          jobId: job.id,
+          status: job.status,
+          cases: job.testCases,
+          error: job.error ?? null,
+          planSpec: job.planSpec ?? null,
+          tokenUsage: job.tokenUsage ?? null,
+          sources: {
+            jira: job.jiraUrl,
+            confluence: job.confluenceUrl ?? "",
+            figma: job.figmaUrl ?? "",
+          },
+        });
+      } catch {
+        set({ jobId: newId });
+      }
+      get().attachToJob(newId);
+      get().showToast("Запущена перегенерация из спеки");
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      set({ status: "failed", error: message });
+      get().showToast(`Не удалось перегенерить: ${message}`, "error");
     }
   },
 }));
