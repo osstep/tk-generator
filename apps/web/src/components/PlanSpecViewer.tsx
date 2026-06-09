@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAppStore } from "../store/useAppStore";
 import { copyToClipboard } from "../lib/clipboard";
 import { api } from "../lib/api";
+import { parseJsonWithLocation } from "../lib/jsonParse";
 
 type StageUsage = { prompt: number; completion: number; total: number };
 type TokenUsage = {
@@ -34,12 +35,13 @@ export function PlanSpecViewer() {
   const jobId = useAppStore((s) => s.jobId);
   const showToast = useAppStore((s) => s.showToast);
   const refreshJobMeta = useAppStore((s) => s.refreshJobMeta);
-  const openHistoryJob = useAppStore((s) => s.openHistoryJob);
+  const regenerateFromSpec = useAppStore((s) => s.regenerateFromSpec);
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editJson, setEditJson] = useState("");
   const [editError, setEditError] = useState<string | null>(null);
   const [regenerating, setRegenerating] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     if (editing && planSpec) {
@@ -66,15 +68,21 @@ export function PlanSpecViewer() {
   };
   const saveEdit = async () => {
     if (!jobId) return;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(editJson);
-    } catch (err) {
-      setEditError(`Невалидный JSON: ${err instanceof Error ? err.message : String(err)}`);
+    const result = parseJsonWithLocation(editJson);
+    if (!result.ok) {
+      setEditError(
+        `Невалидный JSON (строка ${result.line}, столбец ${result.column}): ${result.message}`,
+      );
+      const ta = textareaRef.current;
+      if (ta) {
+        ta.focus();
+        const end = Math.min(result.offset + 1, editJson.length);
+        ta.setSelectionRange(result.offset, end);
+      }
       return;
     }
     try {
-      await api.updatePlanSpec(jobId, parsed);
+      await api.updatePlanSpec(jobId, result.value);
       await refreshJobMeta();
       setEditing(false);
       showToast("Спецификация сохранена");
@@ -88,12 +96,7 @@ export function PlanSpecViewer() {
     if (!jobId || regenerating) return;
     setRegenerating(true);
     try {
-      const { jobId: newId } = await api.regenerateFromSpec(jobId);
-      showToast("Запущена перегенерация из спеки");
-      await openHistoryJob(newId);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      showToast(`Не удалось перегенерить: ${msg}`, "error");
+      await regenerateFromSpec();
     } finally {
       setRegenerating(false);
     }
@@ -127,9 +130,13 @@ export function PlanSpecViewer() {
             Отредактируй JSON-спеку. После сохранения можно перегенерить кейсы из этой спеки — без повторного похода в Figma / Jira.
           </p>
           <textarea
+            ref={textareaRef}
             className="plan-spec-edit-textarea"
             value={editJson}
-            onChange={(e) => setEditJson(e.target.value)}
+            onChange={(e) => {
+              setEditJson(e.target.value);
+              if (editError) setEditError(null);
+            }}
             spellCheck={false}
             rows={20}
           />
