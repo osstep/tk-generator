@@ -260,7 +260,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   async regenerateFromSpec() {
-    const { jobId } = get();
+    const { jobId, model } = get();
     if (!jobId) return;
     set({
       status: "pending",
@@ -271,7 +271,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       view: "current",
     });
     try {
-      const { jobId: newId } = await api.regenerateFromSpec(jobId);
+      const { jobId: newId } = await api.regenerateFromSpec(jobId, { model });
       try {
         const job = await api.getJob(newId);
         set({
