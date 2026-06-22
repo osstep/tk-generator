@@ -21,7 +21,8 @@ const STATUS_LABELS: Record<string, string> = {
   pending: "Подготовка задания...",
   fetching_sources: "Загрузка источников (Jira / Confluence)...",
   rendering_figma: "Рендер макетов из Figma...",
-  calling_llm: "Идёт генерация тест-кейсов...",
+  calling_llm: "Извлекаю спецификацию из ТЗ...",
+  generating_cases: "Генерирую тест-кейсы из спеки...",
   persisting: "Сохранение результата...",
 };
 
@@ -43,9 +44,20 @@ export function Results() {
   const pendingMd = useRef<Record<number, string>>({});
 
   const jiraId = extractJiraId(sources.jira);
-  const isLoading = status !== "idle" && status !== "done" && status !== "failed";
+  // plan_ready is "paused waiting for user" — not loading, not done. The
+  // PlanSpecViewer renders the spec + the CTA in that state, so we suppress
+  // both the loader and the empty banner here.
+  const isLoading =
+    status !== "idle" &&
+    status !== "done" &&
+    status !== "failed" &&
+    status !== "plan_ready";
   const hasResults = cases.length > 0;
-  const showEmpty = !isLoading && !hasResults && status !== "failed";
+  const showEmpty =
+    !isLoading &&
+    !hasResults &&
+    status !== "failed" &&
+    status !== "plan_ready";
 
   async function toggleEdit() {
     if (editMode) {

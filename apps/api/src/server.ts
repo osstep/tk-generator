@@ -9,6 +9,7 @@ import { registerJobsRoutes } from "./routes/jobs.js";
 import { registerTestCaseRoutes } from "./routes/testCases.js";
 import { registerExportRoutes } from "./routes/export.js";
 import { registerAllureRoutes } from "./routes/allure.js";
+import { WORK_MODEL } from "./services/generation.service.js";
 
 async function main() {
   const config = loadConfig();
@@ -21,7 +22,9 @@ async function main() {
   const llm = new AiTunnelClient({
     apiKey: config.AITUNNEL_KEY,
     baseURL: config.AITUNNEL_BASE_URL,
-    defaultModel: config.LLM_MODEL,
+    // Pipeline passes an explicit model on every call; this default only fires
+    // if a caller forgets to supply one.
+    defaultModel: WORK_MODEL,
     defaultMaxTokens: config.LLM_MAX_TOKENS,
   });
 

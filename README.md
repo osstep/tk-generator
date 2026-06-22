@@ -2,12 +2,14 @@
 
 AI-генератор тест-кейсов: на вход — ссылка на задачу Jira (обязательно), страница Confluence и/или макет Figma (опционально); на выход — массив тест-кейсов, который можно прямо в браузере отредактировать и выгрузить в Allure TestOps (реальный экспорт при настроенном `ALLURE_*`, иначе mock).
 
+Пайплайн **двухфазный**: сначала из ТЗ извлекается структурированная `RequirementsSpec`, пользователь её ревьюит/правит в форме, затем по подтверждению запускается генерация кейсов. Это даёт ранний контроль качества — если планер чего-то не понял, дешевле поправить спеку, чем выкидывать 18 готовых кейсов.
+
 ## Стек
 
 - **Frontend** — Vite + React 18 + TypeScript + Zustand
 - **Backend** — Node + Fastify + TypeScript
 - **БД** — PostgreSQL 16 (Prisma)
-- **LLM** — `openai` SDK с кастомным `baseURL: https://api.aitunnel.ru/v1/` (модель переключается через `LLM_MODEL` или per-job `model`)
+- **LLM** — `openai` SDK с кастомным `baseURL: https://api.aitunnel.ru/v1/`. Захардкоженная гибридная пара моделей: **`gpt-5.4-mini`** для Plan-стадии (анализ макетов Figma — лучше извлекает ui_states / EditingWithValidationError / DatePickerOpen) и **`gpt-5.4-nano`** для всех downstream-стадий (генераторы, dedup, critique — после структурированной спеки задачи механические, nano стоит в ~4× дешевле при том же покрытии). Подробнее в [PLAN_MODEL/WORK_MODEL](apps/api/src/services/generation.service.ts).
 - **Figma** — Images API → скачивание PNG → ресайз `sharp` → base64 → vision-модель
 - **Confluence** — storage → markdown через `turndown`
 - **JSON** — `response_format: json_schema` → `json_object` → `jsonrepair` fallback
@@ -22,8 +24,8 @@ apps/
       config.ts                       zod-валидация env
       server.ts                       bootstrap
       routes/
-        generate.ts                   POST /api/generate
-        jobs.ts                       список/получение/удаление job, SSE, plan-spec, regenerate-from-spec
+        generate.ts                   POST /api/generate   (Phase 1 trigger)
+        jobs.ts                       список/получение/удаление job, SSE, plan-spec, generate-cases
         testCases.ts                  PUT/DELETE /api/test-cases/:externalId
         export.ts                     POST /api/export/allure (real + mock)
         allure.ts                     GET /api/allure/cf-values (autocomplete для custom fields)
@@ -31,24 +33,31 @@ apps/
         jira.service.ts               REST + ADF→text
         confluence.service.ts         storage→markdown
         figma.service.ts              nodes/images → PNG → ресайз → base64
-        pipeline.ts                   runPipeline / runRegenerateFromSpec
-        generation.service.ts         3-стадийный LLM-пайплайн (Plan → Generate → Critique)
-        jobRegistry.ts                in-memory SSE channels
+        pipeline.ts                   runPlanOnly (Phase 1) / runGenerateCases (Phase 2)
+        generation.service.ts         runPlanStage + runDownstreamStages + PLAN_MODEL/WORK_MODEL
+        jobRegistry.ts                in-memory SSE channels + ensureJobChannel
         mockCases.ts                  4 фиксированных кейса для mock-режима
       llm/
         LLMClient.ts                  generateStructured со стратегиями JSON
         AiTunnelClient.ts             обёртка над OpenAI SDK
-        models.ts                     capability map (vision / response_format)
+        models.ts                     capability map (vision / json / reasoning)
         zodToJsonSchema.ts            zod → JSON Schema для structured outputs
         prompts/
-          v1/generate.ts              историческая версия (одностадийная)
-          v2/generate.ts              историческая версия
-          v3/                         текущая
-            plan.ts                   Jira+Figma+Confluence → RequirementsSpec
-            generate.ts               RequirementsSpec → черновик TestCase[]
-            critique-find.ts          поиск проблем в черновике
-            critique.ts               применение fix-ов
+          v3/                         Plan stage (общая для обеих фаз)
+            plan.ts                   Jira+Figma+Confluence → RequirementsSpec (+ self-check)
             types.ts                  zod-схемы RequirementsSpec/JiraInput/FigmaImage
+            critique-find.ts          поиск проблем (smoke-чек, mirror-boundary, ...)
+            critique.ts               применение fix-ов
+          v4/                         Phase 2 — fan-out + dedup
+            router.ts                 routeSpec: TS-функция, режет спеку на 5 слайсов
+            shared.ts                 общий контракт вывода для генераторов
+            gen-access.ts             entry_points + role-prohibitions
+            gen-boundary.ts           rules с test_category=boundary (тройка ±1 в шагах)
+            gen-business.ts           ui_states + state_transitions + business rules
+            gen-negative.ts           инфраструктурные негативы (network/session/RBAC/...)
+            gen-validation.ts         format + required (по одному кейсу на правило)
+            merge.ts                  renumber TК-<KEY>-NN сквозно
+            dedup.ts                  cross-generator dedup + few-shot из реального YP-4805
       allure/client.ts                реальный клиент Allure TestOps (custom fields, scenario steps)
       plugins/prisma.ts
     prisma/schema.prisma              Job(planSpec, tokenUsage) / TestCase(position) / Source
@@ -56,16 +65,17 @@ apps/
   web/                React-приложение
     src/
       App.tsx, main.tsx
-      styles.css                      стили прототипа
+      styles.css                      стили прототипа + spec-form
       components/
-        Topbar.tsx Sidebar.tsx
+        Topbar.tsx Sidebar.tsx        Sidebar.button = «Извлечь спеку из ТЗ» (Phase 1)
         Results.tsx TestCaseCard.tsx MarkdownCard.tsx
-        PlanSpecViewer.tsx            редактор RequirementsSpec + regenerate-from-spec
+        PlanSpecViewer.tsx            spec viewer + CTA для Phase 2 + переключатель Форма/JSON
+        PlanSpecForm.tsx              структурированный редактор всех полей RequirementsSpec
         HistoryView.tsx               история job-ов
-        Tabs.tsx                      переключение «Cases / Plan / History»
+        Tabs.tsx                      переключение «Cases / History»
         ExportModal.tsx Combobox.tsx  выбор custom fields для Allure
         TextField.tsx Toasts.tsx
-      store/useAppStore.ts            Zustand: sources / status / cases / editMode / planSpec / history
+      store/useAppStore.ts            Zustand: sources / status / cases / planSpec / generate / generateCases
       lib/api.ts                      fetch + EventSource обёртки
       lib/markdown.ts                 cardToMarkdown ↔ parseMarkdown
       lib/jira.ts                     extractJiraId
@@ -73,7 +83,7 @@ apps/
       icons.tsx
     Dockerfile                        nginx static build для prod
 packages/
-  shared/                             zod-схемы и типы (TestCase / GenerateRequest / AllureExport*)
+  shared/                             zod-схемы: JobStatus / TestCase / GenerateRequest / AllureExport*
 docker-compose.yml                    dev: только Postgres на 5433
 docker-compose.prod.yml               prod: postgres + api + web
 .gitlab-ci.yml                        install → verify → build → deploy
@@ -115,49 +125,91 @@ pnpm db:migrate
 
 ## Запуск без реальных токенов
 
-Чтобы прогнать UI без обращения к Jira/Confluence/Figma/LLM, открой [http://localhost:5173/?mock=1](http://localhost:5173/?mock=1) — пайплайн вернёт фиксированные 4 тест-кейса из [apps/api/src/services/mockCases.ts](apps/api/src/services/mockCases.ts). API-эндпоинт тот же режим имеет через `POST /api/generate?mock=1`. Allure-экспорт работает в mock-режиме автоматически, если не заданы `ALLURE_BASE_URL` + `ALLURE_TOKEN` + `ALLURE_PROJECT_ID`.
+Чтобы прогнать UI без обращения к Jira/Confluence/Figma/LLM, открой [http://localhost:5173/?mock=1](http://localhost:5173/?mock=1) — пайплайн вернёт фиксированные 4 тест-кейса из [apps/api/src/services/mockCases.ts](apps/api/src/services/mockCases.ts). В mock-режиме обе фазы шорткатятся в одно действие (без paused-state на спеке). API-эндпоинт тот же режим имеет через `POST /api/generate?mock=1`. Allure-экспорт работает в mock-режиме автоматически, если не заданы `ALLURE_BASE_URL` + `ALLURE_TOKEN` + `ALLURE_PROJECT_ID`.
 
 ## Pipeline генерации
 
+Пайплайн двухфазный. Phase 1 извлекает спеку и останавливается; пользователь её ревьюит и при необходимости правит в форме; Phase 2 по подтверждению запускает генераторы и оборачивает результат через dedup + critique.
+
+### Phase 1 — Plan only
+
 1. `POST /api/generate` — валидация zod-схемой, создание `Job` в Postgres, возврат `{ jobId }` сразу (202).
-2. В фоне (`runPipeline` → `services/pipeline.ts`):
+2. В фоне (`runPlanOnly` → [pipeline.ts](apps/api/src/services/pipeline.ts)):
    - параллельный fetch Jira (REST + ADF→text) и Confluence (storage→markdown через `turndown`);
    - Figma: парсинг URL → `GET /v1/files/:key/nodes` или top-level frames → `GET /v1/images/:key` → скачивание PNG → ресайз до `FIGMA_MAX_WIDTH` → base64;
-   - **3-стадийная LLM-генерация** в [generation.service.ts](apps/api/src/services/generation.service.ts):
-     1. **Plan** ([v3/plan.ts](apps/api/src/llm/prompts/v3/plan.ts)) — Jira + Confluence + Figma → `RequirementsSpec` (структурированный список фактов: feature_summary, in_scope / out_of_scope, actors, rules, edge cases). Сохраняется в `Job.planSpec`.
-     2. **Generate** ([v3/generate.ts](apps/api/src/llm/prompts/v3/generate.ts)) — `RequirementsSpec` → черновой `TestCase[]`.
-     3. **Critique** — двухпроходный: [critique-find.ts](apps/api/src/llm/prompts/v3/critique-find.ts) находит проблемы (out-of-scope, неатомарные кейсы, додуманные границы), [critique.ts](apps/api/src/llm/prompts/v3/critique.ts) применяет fix-ы. Если Critique падает — fallback на результат Generate с логом в SSE.
-   - `LLMClient.generateStructured` со стратегиями `response_format: json_schema` → `json_object` → `jsonrepair` fallback;
-   - суммарный `tokenUsage` по стадиям пишется в `Job.tokenUsage`;
-   - персист `TestCase[]` в Postgres, emit `done` в SSE.
-3. UI слушает `GET /api/jobs/:id/events` через `EventSource`, обновляет статус и логи в реальном времени.
+   - **Plan-стадия** ([v3/plan.ts](apps/api/src/llm/prompts/v3/plan.ts)) — `Jira + Confluence + Figma → RequirementsSpec`. Модель — `gpt-5.4-mini` (reasoning). Спека включает (см. [types.ts](apps/api/src/llm/prompts/v3/types.ts)):
+     - `feature_summary`, `in_scope` / `out_of_scope`, `actors`, `entry_points`, `ui_elements`, `prohibitions`, `open_questions`;
+     - `rules[]` с обязательным `test_category` ∈ `{boundary, format, required, business}` — диспетчер для специализированных генераторов;
+     - **`ui_states[]`** — явное перечисление distinct UI-состояний с `available_actions`, `visible_elements`, `entered_by`, `is_terminal`. Plan извлекает их из макетов Figma (несколько состояний одного экрана = несколько записей) и из AC. Эталонный few-shot в промпте — фича со scheduled-датой: `Editing → Scheduled (cancellable) → Sent (terminal, по наступлении даты)`.
+     - **`state_transitions[]`** с `from_state` / `to_state` / `time_based`. `time_based: true` помечает переход без действия пользователя (по таймеру / системному событию) — генератор обязан добавить шаг симуляции.
+     - **`negative_scenarios[]`** — инфраструктурные сбои (сеть / сессия / конкурентность / external-api) с пометкой `source: "ac" | "inferred"`.
+     - **`risk_areas[]`** — теги из закрытого списка (`network`, `session`, `rbac`, `concurrency`, `external-api`, `persistence`, `navigation`), направляют фокус негативного генератора.
+   - **Self-check + sanity-retry**: в конце Plan-промпта явный чек-лист (rules ≥ 1, ui_states ≥ 1, negative_scenarios ≥ 1 для нестатичных фич, и т.п.). Если первый ответ пустой по критичным разделам (gpt-5.4-mini имеет вариабельность ~10–20%) — программный retry с remediation-сообщением, перечисляющим пропуски. Принимается только если хотя бы один раздел улучшился.
+   - Сохранение спеки в `Job.planSpec`, перевод статуса в **`plan_ready`**.
+3. SSE-стрим `GET /api/jobs/:id/events` отдаёт статус-события; UI слушает через `EventSource`, обновляет логи в реальном времени.
+4. В состоянии `plan_ready` [PlanSpecViewer](apps/web/src/components/PlanSpecViewer.tsx) автоматически раскрывает спеку, показывает CTA «Сгенерировать тест-кейсы». Юзер может править через [PlanSpecForm](apps/web/src/components/PlanSpecForm.tsx) (структурированный редактор: card-based для объектных массивов, pill-grid для risk_areas, чекбоксы для terminal/time_based, dropdown для test_category/source) или через JSON-режим (advanced fallback). Сохранение — `PUT /api/jobs/:id/plan-spec`.
 
-### Regenerate from spec
+### Phase 2 — Generate cases
 
-Когда планер недокрутил `RequirementsSpec`, можно отредактировать его в UI ([PlanSpecViewer](apps/web/src/components/PlanSpecViewer.tsx)) и запустить `POST /api/jobs/:id/regenerate-from-spec` — создаётся новый `Job`, который пропускает Plan-стадию и крутит только Generate + Critique с сохранённым spec. Быстрая итерация без повторного fetch внешних источников и без LLM-вызова на планирование.
+5. `POST /api/jobs/:id/generate-cases` — запускает `runGenerateCases` на ТОМ ЖЕ job. Создаёт новый job не нужно, кейсы перезаписываются. Идемпотентно: повторный клик после `done` перезапустит Phase 2 с актуальной (возможно отредактированной) спекой.
+6. `runDownstreamStages` ([generation.service.ts](apps/api/src/services/generation.service.ts)):
+   - **Router** ([v4/router.ts](apps/api/src/llm/prompts/v4/router.ts)) — TS-функция (без LLM), режет спеку на 5 слайсов: `access`, `boundary`, `business`, `negative`, `validation`. Распределение по `rules[].test_category` детерминированно, без расходов.
+   - **5 специализированных генераторов параллельно** через `Promise.allSettled`:
+     - [gen-access.ts](apps/api/src/llm/prompts/v4/gen-access.ts) — entry_points + role-prohibitions, ≤ 5 кейсов;
+     - [gen-boundary.ts](apps/api/src/llm/prompts/v4/gen-boundary.ts) — rules с `test_category=boundary`, ровно 1 кейс на правило с тройкой шагов −1 / ровно / +1 и шагами возврата состояния;
+     - [gen-business.ts](apps/api/src/llm/prompts/v4/gen-business.ts) — кейс на каждое `ui_state` (особенно `is_terminal` и time-based), state_transitions, business rules, prohibitions; для time-based переходов обязателен шаг симуляции даты;
+     - [gen-negative.ts](apps/api/src/llm/prompts/v4/gen-negative.ts) — `negative_scenarios` (offline / истечение сессии / 5xx / конкурентное редактирование);
+     - [gen-validation.ts](apps/api/src/llm/prompts/v4/gen-validation.ts) — format + required, по одному кейсу на правило без сериализации по классам ввода.
+   - **Merge** ([v4/merge.ts](apps/api/src/llm/prompts/v4/merge.ts)) — программный (без LLM): сшивает выходы с пересквозной нумерацией `ТК-<JIRA_KEY>-NN`, сортирует по приоритету.
+   - **Dedup** ([v4/dedup.ts](apps/api/src/llm/prompts/v4/dedup.ts)) — один LLM-вызов с полной спекой + merged-списком, возвращает `{ drops, merges }`; применяется детерминированно в TS (`applyDedup`) без повторной генерации. Промпт содержит few-shot с реальной триадой дубликатов из YP-4805 (state_transition + prohibition + business rule на одну инварианту «после сабмита нельзя редактировать»).
+   - **Critique** — двухпроходный: [critique-find.ts](apps/api/src/llm/prompts/v3/critique-find.ts) находит проблемы (out-of-scope, mirror-boundary, redundant-state-prohibition, vague-expected, ...), [critique.ts](apps/api/src/llm/prompts/v3/critique.ts) применяет fix-ы. Если Critique падает — fallback на dedup-результат.
+   - `LLMClient.generateStructured` со стратегиями `response_format: json_schema` → `json_object` → `jsonrepair` fallback.
+   - `tokenUsage` копится через обе фазы — `Job.tokenUsage` показывает `{ plan, generate.{access, boundary, business, negative, validation, total}, dedup, critique, total }`.
+   - Persist `TestCase[]` в Postgres, emit `done` в SSE.
+
+### Эмпирика на YP-4805 (gpt-5.4-mini для Plan + gpt-5.4-nano для downstream)
+
+| Фаза | Время | Что сделано | Tokens |
+|---|---:|---|---:|
+| Phase 1 | ~40 с | Plan: 8 rules, 5 ui_states (1 terminal), 7 state_transitions, 4 negative, 4 risk_areas | ~12k |
+| Phase 2 | ~50 с | 5 генераторов + dedup + critique → 17 кейсов | ~46k |
+| **Итого** | **~90 с** | | **~58k tokens (~8 ₽)** |
+
+Для сравнения, монолитный single-call Generate на gpt-5.4-nano без новой архитектуры выдавал 11 кейсов за 108 с, при этом полностью пропускал negative_scenarios и не различал time-based переходы.
 
 ## Endpoints
 
 | Метод | Путь | Назначение |
 |---|---|---|
-| `POST` | `/api/generate?mock=1` | Запуск пайплайна, возвращает `jobId` |
+| `POST` | `/api/generate?mock=1` | **Phase 1**: запуск extraction (fetch + Plan), возвращает `jobId`, останавливается в `plan_ready` |
+| `POST` | `/api/jobs/:id/generate-cases` | **Phase 2**: запуск генераторов + dedup + critique на сохранённой спеке (тот же job) |
+| `PUT` | `/api/jobs/:id/plan-spec` | Сохранить отредактированный `RequirementsSpec` |
 | `GET` | `/api/jobs` | Последние 100 job-ов (для HistoryView) |
 | `GET` | `/api/jobs/:id` | Текущее состояние job + тест-кейсы + `planSpec` + `tokenUsage` |
 | `GET` | `/api/jobs/:id/events` | SSE-стрим прогресса (с replay буферизованных событий) |
 | `DELETE` | `/api/jobs/:id` | Удалить job (каскадом TestCase / Source) |
-| `PUT` | `/api/jobs/:id/plan-spec` | Сохранить отредактированный `RequirementsSpec` |
-| `POST` | `/api/jobs/:id/regenerate-from-spec` | Перегенерация из сохранённого spec (без Plan-стадии) |
 | `PUT` | `/api/test-cases/:externalId` | Сохранить отредактированный тест-кейс |
 | `DELETE` | `/api/test-cases/:externalId` | Удалить тест-кейс |
 | `POST` | `/api/export/allure` | Экспорт в Allure TestOps (real / mock при отсутствии конфига) |
 | `GET` | `/api/allure/cf-values?field=component\|page\|feature&q=...` | Автокомплит значений custom fields |
 | `GET` | `/api/health` | `{ ok: true }` |
 
+### JobStatus
+
+```
+pending → fetching_sources → rendering_figma → calling_llm
+       → plan_ready                 ← Phase 1 closes here, waits for user
+       → generating_cases → persisting → done
+       → failed                     ← в любой точке при ошибке
+```
+
+`plan_ready` — особое состояние «pipeline активен, но ждёт действия пользователя»: Sidebar блокирует поля источников (новый job сейчас не запустить), Results прячет лоадер и empty-banner, PlanSpecViewer — фокус всей сцены.
+
 ## Переменные окружения
 
 Полный список — в [.env.example](.env.example). Ключевые:
 
-- `AITUNNEL_KEY`, `AITUNNEL_BASE_URL`, `LLM_MODEL`, `LLM_MAX_TOKENS`
+- `AITUNNEL_KEY`, `AITUNNEL_BASE_URL`, `LLM_MAX_TOKENS` (по умолчанию 16000 — обе модели reasoning, нужно бюджет на скрытый CoT). `LLM_MODEL` оставлен как optional для совместимости, но **больше не читается** — пайплайн использует hardcoded `PLAN_MODEL=gpt-5.4-mini` + `WORK_MODEL=gpt-5.4-nano` (см. [generation.service.ts](apps/api/src/services/generation.service.ts)).
 - `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_TOKEN`
 - `CONFLUENCE_BASE_URL`, `CONFLUENCE_EMAIL`, `CONFLUENCE_TOKEN`
 - `FIGMA_TOKEN`, `FIGMA_MAX_WIDTH` (максимальная ширина PNG, отдаваемого vision-модели)
@@ -189,8 +241,8 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
 
 ## Развитие
 
-- Подбор модели per-job (поле `model` в запросе, capability-карта в [llm/models.ts](apps/api/src/llm/models.ts)).
-- Расширение Critique: разделение find-pass по типам проблем для параллельной критики.
-- Версионирование промптов (`v4/...`) и A/B на разных моделях.
-- Persist `tokenUsage` в дашборде стоимости генерации.
-- При появлении multi-user / необходимости переживать рестарт — перенос job registry на BullMQ + Redis.
+- Прогон v4-пайплайна на разнотипных тикетах (не только формы) — настройка промптов под другие классы фич (CRUD, отчётные экраны, дашборды).
+- Версионирование промптов (`v5/...`) и A/B при появлении новых моделей в aitunnel.
+- Per-state diff в спеке — показать пользователю, что изменилось при retry / редактировании.
+- При появлении multi-user / необходимости переживать рестарт — перенос job registry на BullMQ + Redis (сейчас in-memory `jobRegistry.ts` + 5-min TTL после `done`).
+- Дашборд стоимости генерации поверх `Job.tokenUsage` — суммарные ₽ за период, distribution по стадиям, alerting на аномалии.

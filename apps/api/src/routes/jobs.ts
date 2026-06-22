@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { ProgressEvent } from "@tk/shared";
-import { createJobChannel, getJobChannel } from "../services/jobRegistry.js";
-import { runRegenerateFromSpec } from "../services/pipeline.js";
+import { getJobChannel, ensureJobChannel } from "../services/jobRegistry.js";
+import { runGenerateCases } from "../services/pipeline.js";
 import { RequirementsSpecSchema } from "../llm/prompts/v3/types.js";
 import type { Config } from "../config.js";
 import type { LLMClient } from "../llm/LLMClient.js";
@@ -84,41 +84,34 @@ export async function registerJobsRoutes(app: FastifyInstance, deps: JobsRouteDe
     return { planSpec: parsed.data };
   });
 
-  app.post<{ Params: { id: string }; Body: { model?: string } }>(
-    "/api/jobs/:id/regenerate-from-spec",
+  // Phase 2 of the two-phase pipeline. Caller is the same job created via
+  // POST /api/generate after it lands in `plan_ready`. We do NOT spawn a new
+  // job — re-runs overwrite the existing testCases on the same id, so the
+  // history view shows a single coherent record per Jira ticket.
+  app.post<{ Params: { id: string } }>(
+    "/api/jobs/:id/generate-cases",
     async (req, reply) => {
-      const source = await app.prisma.job.findUnique({ where: { id: req.params.id } });
-      if (!source) return reply.code(404).send({ error: "Job not found" });
+      const job = await app.prisma.job.findUnique({ where: { id: req.params.id } });
+      if (!job) return reply.code(404).send({ error: "Job not found" });
 
-      const parsedSpec = RequirementsSpecSchema.safeParse(source.planSpec);
+      const parsedSpec = RequirementsSpecSchema.safeParse(job.planSpec);
       if (!parsedSpec.success) {
         return reply
           .code(409)
-          .send({ error: "Source job has no valid planSpec yet — run a full generation first." });
+          .send({ error: "Job has no valid planSpec yet — run Plan first." });
       }
 
-      const newJob = await app.prisma.job.create({
-        data: {
-          status: "pending",
-          jiraUrl: source.jiraUrl,
-          confluenceUrl: source.confluenceUrl ?? null,
-          figmaUrl: source.figmaUrl ?? null,
-          planSpec: source.planSpec as unknown as object,
-        },
-      });
-      createJobChannel(newJob.id);
+      // The channel was created when the job started; if the server restarted
+      // in between we transparently recreate one so SSE keeps working.
+      ensureJobChannel(req.params.id);
 
-      void runRegenerateFromSpec(
-        newJob.id,
-        {
-          jiraUrl: source.jiraUrl,
-          spec: parsedSpec.data,
-          model: req.body?.model,
-        },
+      void runGenerateCases(
+        req.params.id,
+        { spec: parsedSpec.data },
         { prisma: app.prisma, config: deps.config, llm: deps.llm },
       );
 
-      return reply.code(202).send({ jobId: newJob.id });
+      return reply.code(202).send({ jobId: req.params.id });
     },
   );
 

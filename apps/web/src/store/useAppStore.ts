@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { JobStatus, JobSummary, LlmModel, TestCase } from "@tk/shared";
+import type { JobStatus, JobSummary, TestCase } from "@tk/shared";
 import { api } from "../lib/api";
 
 export interface SourcesState {
@@ -21,9 +21,6 @@ interface AppState {
   sources: SourcesState;
   setSource: (key: keyof SourcesState, value: string) => void;
   clearSource: (key: keyof SourcesState) => void;
-
-  model: LlmModel;
-  setModel: (m: LlmModel) => void;
 
   jobId: string | null;
   status: JobStatus | "idle";
@@ -55,7 +52,11 @@ interface AppState {
   reset: () => void;
   generate: (opts?: { mock?: boolean }) => Promise<void>;
   attachToJob: (jobId: string) => void;
-  regenerateFromSpec: () => Promise<void>;
+  /**
+   * Phase 2 — kick off case generation against the current job's saved spec.
+   * Re-used after the user edits the spec from the plan_ready state.
+   */
+  generateCases: () => Promise<void>;
 }
 
 let toastSeq = 0;
@@ -67,9 +68,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({ sources: { ...s.sources, [key]: value } })),
   clearSource: (key) =>
     set((s) => ({ sources: { ...s.sources, [key]: "" } })),
-
-  model: "gpt-4.1-mini",
-  setModel: (m) => set({ model: m }),
 
   jobId: null,
   status: "idle",
@@ -199,7 +197,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }),
 
   async generate(opts) {
-    const { sources, model } = get();
+    const { sources } = get();
     set({
       status: "pending",
       cases: [],
@@ -220,7 +218,6 @@ export const useAppStore = create<AppState>((set, get) => ({
           jiraUrl: sources.jira.trim(),
           confluenceUrl: sources.confluence.trim() || undefined,
           figmaUrl: sources.figma.trim() || undefined,
-          model,
         },
         { mock: useMock },
       );
@@ -259,11 +256,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 
-  async regenerateFromSpec() {
-    const { jobId, model } = get();
+  async generateCases() {
+    const { jobId } = get();
     if (!jobId) return;
     set({
-      status: "pending",
+      status: "generating_cases",
       cases: [],
       error: null,
       logs: [],
@@ -271,31 +268,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       view: "current",
     });
     try {
-      const { jobId: newId } = await api.regenerateFromSpec(jobId, { model });
-      try {
-        const job = await api.getJob(newId);
-        set({
-          jobId: job.id,
-          status: job.status,
-          cases: job.testCases,
-          error: job.error ?? null,
-          planSpec: job.planSpec ?? null,
-          tokenUsage: job.tokenUsage ?? null,
-          sources: {
-            jira: job.jiraUrl,
-            confluence: job.confluenceUrl ?? "",
-            figma: job.figmaUrl ?? "",
-          },
-        });
-      } catch {
-        set({ jobId: newId });
-      }
-      get().attachToJob(newId);
-      get().showToast("Запущена перегенерация из спеки");
+      await api.generateCases(jobId);
+      get().attachToJob(jobId);
+      get().showToast("Запущена генерация тест-кейсов");
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       set({ status: "failed", error: message });
-      get().showToast(`Не удалось перегенерить: ${message}`, "error");
+      get().showToast(`Не удалось запустить генерацию: ${message}`, "error");
     }
   },
 }));
