@@ -146,22 +146,85 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
     });
   } else {
     const planMessages = buildPlanPrompt({ jira, confluenceMarkdown, figmaImages });
-    spec = await llm.generateStructured({
-      schema: RequirementsSpecSchema,
-      schemaName: "RequirementsSpec",
-      messages: planMessages,
-      model: PLAN_MODEL,
-      maxTokens: stageBudget(maxTokens, 2500, isPlanReasoning),
-      temperature: 0.2,
-      onUsage: (u) => {
-        usage.plan = addStage(emptyStage(), u);
-        usage.total = addStage(usage.total, u);
-      },
-    });
+    const callPlan = (extraInstruction?: string) =>
+      llm.generateStructured({
+        schema: RequirementsSpecSchema,
+        schemaName: "RequirementsSpec",
+        messages: extraInstruction
+          ? [
+              ...planMessages,
+              { role: "user", content: [{ type: "text", text: extraInstruction }] },
+            ]
+          : planMessages,
+        model: PLAN_MODEL,
+        maxTokens: stageBudget(maxTokens, 2500, isPlanReasoning),
+        temperature: 0.2,
+        onUsage: (u) => {
+          usage.plan = addStage(usage.plan ?? emptyStage(), u);
+          usage.total = addStage(usage.total, u);
+        },
+      });
+
+    spec = await callPlan();
     publish(jobId, {
       type: "log",
-      message: `Plan: rules=${spec.rules.length}, ui=${spec.ui_elements.length}, entry=${spec.entry_points.length}, prohibitions=${spec.prohibitions.length}, transitions=${spec.state_transitions.length}, open=${spec.open_questions.length}${usage.plan ? `, tokens=${usage.plan.total}` : ""}`,
+      message: `Plan: rules=${spec.rules.length}, ui=${spec.ui_elements.length}, entry=${spec.entry_points.length}, prohibitions=${spec.prohibitions.length}, transitions=${spec.state_transitions.length}, ui_states=${spec.ui_states.length}, neg=${spec.negative_scenarios.length}, open=${spec.open_questions.length}${usage.plan ? `, tokens=${usage.plan.total}` : ""}`,
     });
+
+    // Sanity-retry. gpt-5.4-mini has measurable variance (~10–20% of runs)
+    // where it returns the top of the spec — feature_summary, in_scope,
+    // ui_elements, entry_points — and silently skips rules / ui_states /
+    // state_transitions / negative_scenarios / risk_areas. Downstream
+    // generators then have nothing to work with. Detect that with a couple
+    // of cheap structural checks and ask the model to redo it once,
+    // pointing at the specific gaps.
+    const missing: string[] = [];
+    if (spec.rules.length === 0) missing.push("rules");
+    if (spec.ui_states.length === 0) missing.push("ui_states");
+    if (spec.state_transitions.length === 0 && spec.ui_states.length >= 2) {
+      missing.push("state_transitions");
+    }
+    if (spec.negative_scenarios.length === 0) missing.push("negative_scenarios");
+    if (spec.risk_areas.length === 0) missing.push("risk_areas");
+    if (missing.length > 0) {
+      publish(jobId, {
+        type: "log",
+        message: `Plan retry: критические разделы пусты — ${missing.join(", ")}. Повторяю с явным указанием на пропуски.`,
+      });
+      const remediation = [
+        `Предыдущий ответ оказался неполным: пустые разделы — ${missing.join(", ")}.`,
+        "",
+        "Повтори анализ источников и верни ПОЛНЫЙ JSON с заполненными недостающими разделами.",
+        "Каждый из перечисленных разделов обязан содержать хотя бы одну реальную запись для данной фичи (если фича не статическая страница).",
+        "Не возвращай пустые массивы для перечисленных полей.",
+      ].join("\n");
+      try {
+        const retried = await callPlan(remediation);
+        // Accept the retry only if it actually improved at least one gap;
+        // otherwise keep the original spec to avoid regressing on what was filled.
+        const improved =
+          retried.rules.length > spec.rules.length ||
+          retried.ui_states.length > spec.ui_states.length ||
+          retried.state_transitions.length > spec.state_transitions.length ||
+          retried.negative_scenarios.length > spec.negative_scenarios.length ||
+          retried.risk_areas.length > spec.risk_areas.length;
+        if (improved) {
+          spec = retried;
+          publish(jobId, {
+            type: "log",
+            message: `Plan retry success: rules=${spec.rules.length}, ui_states=${spec.ui_states.length}, transitions=${spec.state_transitions.length}, neg=${spec.negative_scenarios.length}, risk=${spec.risk_areas.length}`,
+          });
+        } else {
+          publish(jobId, {
+            type: "log",
+            message: "Plan retry: ничего нового не выписано, оставляю первый результат.",
+          });
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        publish(jobId, { type: "log", message: `Plan retry skipped: ${msg}` });
+      }
+    }
   }
 
   // Persist the extracted spec + Plan-stage usage. Non-fatal on failure.

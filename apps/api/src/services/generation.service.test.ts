@@ -22,19 +22,35 @@ const SPEC: RequirementsSpec = {
   ],
   prohibitions: [],
   state_transitions: [],
-  ui_states: [],
-  negative_scenarios: [],
-  risk_areas: [],
+  // Fields below are populated with a single stub each so the Plan-stage
+  // sanity-retry (which fires when rules/ui_states/negative_scenarios/
+  // risk_areas are empty) does NOT trigger in tests.
+  ui_states: [
+    {
+      name: "Editing",
+      description: "stub",
+      available_actions: [],
+      visible_elements: [],
+      entered_by: "entry",
+      is_terminal: false,
+    },
+  ],
+  negative_scenarios: [
+    { trigger: "stub", expected: "stub", source: "inferred" },
+  ],
+  risk_areas: ["network"],
   open_questions: [],
 };
 
-// SPEC above triggers 2 generators (access + boundary). Business / negative /
-// validation slices have empty inputs and are skipped, so the pipeline runs:
-//   Plan → Generate.Access → Generate.Boundary → Dedup → Critique.find → Critique.apply
-// = 6 LLM calls total.
+// SPEC above triggers 4 generators (access + boundary + business + negative).
+// The validation slice stays empty (no format/required rules), so the pipeline
+// runs: Plan → 4 generators → Dedup → Critique.find → Critique.apply
+// = 8 LLM calls total.
 const EXPECTED_GENERATE_SCHEMAS = [
   "TestCaseEnvelope.Access",
   "TestCaseEnvelope.Boundary",
+  "TestCaseEnvelope.Business",
+  "TestCaseEnvelope.Negative",
 ];
 
 const FAKE_CASES = [
@@ -100,6 +116,8 @@ describe("generateTestCases (v4 orchestrator)", () => {
       RequirementsSpec: [SPEC],
       "TestCaseEnvelope.Access": [{ test_cases: FAKE_CASES }],
       "TestCaseEnvelope.Boundary": [{ test_cases: FAKE_CASES }],
+      "TestCaseEnvelope.Business": [{ test_cases: FAKE_CASES }],
+      "TestCaseEnvelope.Negative": [{ test_cases: FAKE_CASES }],
       DedupVerdict: [{ drops: [], merges: [] }],
       CritiqueIssueList: [{ issues: [] }],
       TestCaseEnvelope: [{ test_cases: FAKE_CASES }],
@@ -114,16 +132,18 @@ describe("generateTestCases (v4 orchestrator)", () => {
     });
     const schemas = llm.calls.map((c) => c.schemaName);
     expect(schemas[0]).toBe("RequirementsSpec");
-    // The two generator calls run in parallel — order is non-deterministic,
-    // so compare as sets.
-    expect(schemas.slice(1, 3).sort()).toEqual([...EXPECTED_GENERATE_SCHEMAS].sort());
-    expect(schemas.slice(3)).toEqual(["DedupVerdict", "CritiqueIssueList", "TestCaseEnvelope"]);
+    // The generator calls run in parallel — order is non-deterministic, so
+    // compare as sets. Slice covers the 4 fan-out calls.
+    expect(schemas.slice(1, 5).sort()).toEqual([...EXPECTED_GENERATE_SCHEMAS].sort());
+    expect(schemas.slice(5)).toEqual(["DedupVerdict", "CritiqueIssueList", "TestCaseEnvelope"]);
   });
 
   it("skips the Plan call when precomputedSpec is provided", async () => {
     const llm = makeLlm({
       "TestCaseEnvelope.Access": [{ test_cases: FAKE_CASES }],
       "TestCaseEnvelope.Boundary": [{ test_cases: FAKE_CASES }],
+      "TestCaseEnvelope.Business": [{ test_cases: FAKE_CASES }],
+      "TestCaseEnvelope.Negative": [{ test_cases: FAKE_CASES }],
       DedupVerdict: [{ drops: [], merges: [] }],
       CritiqueIssueList: [{ issues: [] }],
       TestCaseEnvelope: [{ test_cases: FAKE_CASES }],
@@ -145,6 +165,8 @@ describe("generateTestCases (v4 orchestrator)", () => {
       {
         RequirementsSpec: [SPEC],
         "TestCaseEnvelope.Boundary": [{ test_cases: FAKE_CASES }],
+        "TestCaseEnvelope.Business": [{ test_cases: FAKE_CASES }],
+        "TestCaseEnvelope.Negative": [{ test_cases: FAKE_CASES }],
         DedupVerdict: [{ drops: [], merges: [] }],
         CritiqueIssueList: [{ issues: [] }],
         TestCaseEnvelope: [{ test_cases: FAKE_CASES }],
@@ -168,6 +190,8 @@ describe("generateTestCases (v4 orchestrator)", () => {
         RequirementsSpec: [SPEC],
         "TestCaseEnvelope.Access": [{ test_cases: FAKE_CASES }],
         "TestCaseEnvelope.Boundary": [{ test_cases: FAKE_CASES }],
+        "TestCaseEnvelope.Business": [{ test_cases: FAKE_CASES }],
+        "TestCaseEnvelope.Negative": [{ test_cases: FAKE_CASES }],
         DedupVerdict: [{ drops: [], merges: [] }],
         CritiqueIssueList: [{ issues: [] }],
       },
@@ -181,10 +205,15 @@ describe("generateTestCases (v4 orchestrator)", () => {
       prisma,
       maxTokens: 8000,
     });
-    // Two generators produce one case each → merged list has 2 with
-    // renumbered IDs ТК-X-1-01, ТК-X-1-02.
-    expect(result).toHaveLength(2);
-    expect(result.map((c) => c.id)).toEqual(["ТК-X-1-01", "ТК-X-1-02"]);
+    // Four generators each return one case → merged list has 4 with
+    // renumbered IDs.
+    expect(result).toHaveLength(4);
+    expect(result.map((c) => c.id)).toEqual([
+      "ТК-X-1-01",
+      "ТК-X-1-02",
+      "ТК-X-1-03",
+      "ТК-X-1-04",
+    ]);
   });
 
   it("accumulates token usage per stage", async () => {
@@ -192,6 +221,8 @@ describe("generateTestCases (v4 orchestrator)", () => {
       RequirementsSpec: [SPEC],
       "TestCaseEnvelope.Access": [{ test_cases: FAKE_CASES }],
       "TestCaseEnvelope.Boundary": [{ test_cases: FAKE_CASES }],
+      "TestCaseEnvelope.Business": [{ test_cases: FAKE_CASES }],
+      "TestCaseEnvelope.Negative": [{ test_cases: FAKE_CASES }],
       DedupVerdict: [{ drops: [], merges: [] }],
       CritiqueIssueList: [{ issues: [] }],
       TestCaseEnvelope: [{ test_cases: FAKE_CASES }],
@@ -207,8 +238,8 @@ describe("generateTestCases (v4 orchestrator)", () => {
     const final = updates[updates.length - 1]?.data as {
       tokenUsage?: { total: { total: number } };
     };
-    // 6 LLM calls × 15 tokens = 90 (Plan + 2 generators + Dedup + Critique.find + Critique.apply)
-    expect(final.tokenUsage?.total.total).toBe(15 * 6);
+    // 8 LLM calls × 15 tokens = 120 (Plan + 4 generators + Dedup + Critique.find + Critique.apply)
+    expect(final.tokenUsage?.total.total).toBe(15 * 8);
   });
 
   it("applies dedup verdict — drops cases listed in drops", async () => {
@@ -228,6 +259,8 @@ describe("generateTestCases (v4 orchestrator)", () => {
           ],
         },
       ],
+      "TestCaseEnvelope.Business": [{ test_cases: [] }],
+      "TestCaseEnvelope.Negative": [{ test_cases: [] }],
       // Dedup drops the access case (renumbered ТК-X-1-01 after merge).
       DedupVerdict: [
         { drops: [{ case_id: "ТК-X-1-01", reason: "covered by boundary" }], merges: [] },
