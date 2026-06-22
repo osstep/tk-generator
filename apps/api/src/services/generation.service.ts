@@ -46,6 +46,24 @@ const TestCaseEnvelopeSchema = z.object({ test_cases: TestCaseListSchema });
 
 type GeneratorKey = "access" | "boundary" | "business" | "negative" | "validation";
 
+/**
+ * Pipeline uses a fixed pair of models, picked from empirical comparison on
+ * the v4 pipeline (see commits 4bb37c3 / 6e3f053):
+ *
+ *   - Plan-stage (Figma macro analysis) uses gpt-5.4-mini — it extracts
+ *     richer ui_states from screen layouts (EditingWithValidationError,
+ *     DatePickerOpen, etc.) than the cheaper nano sibling.
+ *   - Everything downstream (5 generators + dedup + critique × 2) runs on
+ *     gpt-5.4-nano — the structured spec from Plan makes downstream tasks
+ *     mechanical enough that nano is cost-optimal there (4× cheaper than
+ *     mini for the same coverage).
+ *
+ * Per-job override was removed: the selector on the frontend produced more
+ * confusion than value once we had measured the model trade-offs.
+ */
+export const PLAN_MODEL = "gpt-5.4-mini";
+export const WORK_MODEL = "gpt-5.4-nano";
+
 export interface GenerateTestCasesArgs {
   jobId: string;
   jira: JiraInput;
@@ -55,7 +73,6 @@ export interface GenerateTestCasesArgs {
   precomputedSpec?: RequirementsSpec;
   llm: LLMClient;
   prisma: PrismaClient;
-  model: string;
   maxTokens: number;
 }
 
@@ -98,11 +115,14 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
     precomputedSpec,
     llm,
     prisma,
-    model,
     maxTokens,
   } = args;
 
-  const isReasoning = capabilitiesFor(model).reasoning === true;
+  // Both PLAN_MODEL and WORK_MODEL are currently reasoning models in the gpt-5
+  // family; the flag is read per-stage rather than once to stay correct if the
+  // pair is ever changed.
+  const isPlanReasoning = capabilitiesFor(PLAN_MODEL).reasoning === true;
+  const isWorkReasoning = capabilitiesFor(WORK_MODEL).reasoning === true;
   const usage: TokenUsageRecord = { total: emptyStage() };
   const persistUsage = async () => {
     try {
@@ -130,8 +150,8 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
       schema: RequirementsSpecSchema,
       schemaName: "RequirementsSpec",
       messages: planMessages,
-      model,
-      maxTokens: stageBudget(maxTokens, 2500, isReasoning),
+      model: PLAN_MODEL,
+      maxTokens: stageBudget(maxTokens, 2500, isPlanReasoning),
       temperature: 0.2,
       onUsage: (u) => {
         usage.plan = addStage(emptyStage(), u);
@@ -180,8 +200,8 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
             schema: TestCaseEnvelopeSchema,
             schemaName: "TestCaseEnvelope.Access",
             messages: buildAccessPrompt({ jiraKey: jira.key, slice: slices.access }),
-            model,
-            maxTokens: stageBudget(maxTokens, 3000, isReasoning),
+            model: WORK_MODEL,
+            maxTokens: stageBudget(maxTokens, 3000, isWorkReasoning),
             temperature: 0.4,
             onUsage: (u) => {
               generatePerSlice.access = addStage(emptyStage(), u);
@@ -200,7 +220,7 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
             schema: TestCaseEnvelopeSchema,
             schemaName: "TestCaseEnvelope.Boundary",
             messages: buildBoundaryPrompt({ jiraKey: jira.key, slice: slices.boundary }),
-            model,
+            model: WORK_MODEL,
             maxTokens,
             temperature: 0.3,
             onUsage: (u) => {
@@ -220,7 +240,7 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
             schema: TestCaseEnvelopeSchema,
             schemaName: "TestCaseEnvelope.Business",
             messages: buildBusinessPrompt({ jiraKey: jira.key, slice: slices.business }),
-            model,
+            model: WORK_MODEL,
             maxTokens,
             temperature: 0.4,
             onUsage: (u) => {
@@ -240,8 +260,8 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
             schema: TestCaseEnvelopeSchema,
             schemaName: "TestCaseEnvelope.Negative",
             messages: buildNegativePrompt({ jiraKey: jira.key, slice: slices.negative }),
-            model,
-            maxTokens: stageBudget(maxTokens, 3500, isReasoning),
+            model: WORK_MODEL,
+            maxTokens: stageBudget(maxTokens, 3500, isWorkReasoning),
             temperature: 0.4,
             onUsage: (u) => {
               generatePerSlice.negative = addStage(emptyStage(), u);
@@ -263,8 +283,8 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
               jiraKey: jira.key,
               slice: slices.validation,
             }),
-            model,
-            maxTokens: stageBudget(maxTokens, 2500, isReasoning),
+            model: WORK_MODEL,
+            maxTokens: stageBudget(maxTokens, 2500, isWorkReasoning),
             temperature: 0.3,
             onUsage: (u) => {
               generatePerSlice.validation = addStage(emptyStage(), u);
@@ -335,8 +355,8 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
       schema: DedupVerdictSchema,
       schemaName: "DedupVerdict",
       messages: dedupMessages,
-      model,
-      maxTokens: stageBudget(maxTokens, 2500, isReasoning),
+      model: WORK_MODEL,
+      maxTokens: stageBudget(maxTokens, 2500, isWorkReasoning),
       temperature: 0.1,
       onUsage: (u) => {
         usage.dedup = addStage(usage.dedup ?? emptyStage(), u);
@@ -368,8 +388,8 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
       schema: CritiqueIssueListSchema,
       schemaName: "CritiqueIssueList",
       messages: findMessages,
-      model,
-      maxTokens: stageBudget(maxTokens, 3000, isReasoning),
+      model: WORK_MODEL,
+      maxTokens: stageBudget(maxTokens, 3000, isWorkReasoning),
       temperature: 0.2,
       onUsage: (u) => {
         usage.critique = addStage(usage.critique ?? emptyStage(), u);
@@ -392,7 +412,7 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
       schema: TestCaseEnvelopeSchema,
       schemaName: "TestCaseEnvelope",
       messages: critiqueMessages,
-      model,
+      model: WORK_MODEL,
       maxTokens,
       temperature: 0.2,
       onUsage: (u) => {

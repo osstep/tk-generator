@@ -53,10 +53,10 @@ export const api = {
       body: JSON.stringify(spec),
     });
   },
-  regenerateFromSpec(jobId: string, body?: { model?: string }): Promise<GenerateResponse> {
+  regenerateFromSpec(jobId: string): Promise<GenerateResponse> {
     return request<GenerateResponse>(`/api/jobs/${jobId}/regenerate-from-spec`, {
       method: "POST",
-      body: JSON.stringify(body ?? {}),
+      body: JSON.stringify({}),
     });
   },
   deleteTestCase(externalId: string): Promise<{ ok: true }> {

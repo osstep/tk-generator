@@ -84,7 +84,7 @@ export async function registerJobsRoutes(app: FastifyInstance, deps: JobsRouteDe
     return { planSpec: parsed.data };
   });
 
-  app.post<{ Params: { id: string }; Body: { model?: string } }>(
+  app.post<{ Params: { id: string } }>(
     "/api/jobs/:id/regenerate-from-spec",
     async (req, reply) => {
       const source = await app.prisma.job.findUnique({ where: { id: req.params.id } });
@@ -113,7 +113,6 @@ export async function registerJobsRoutes(app: FastifyInstance, deps: JobsRouteDe
         {
           jiraUrl: source.jiraUrl,
           spec: parsedSpec.data,
-          model: req.body?.model,
         },
         { prisma: app.prisma, config: deps.config, llm: deps.llm },
       );
