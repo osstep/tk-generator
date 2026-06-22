@@ -10,6 +10,7 @@ const MODEL_LABELS: Record<LlmModel, string> = {
   "gemini-2.5-flash": "Gemini 2.5 Flash",
   "gpt-5.4-nano": "GPT-5.4 nano",
   "gpt-5-mini": "GPT-5 mini",
+  "gpt-5.4-mini": "GPT-5.4 mini",
 };
 
 const ACTIVE_STATUSES = new Set([

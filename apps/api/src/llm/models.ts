@@ -27,6 +27,7 @@ const CAPS: Record<string, ModelCapabilities> = {
   "gpt-4-turbo": { jsonSchema: false, jsonObject: true, vision: true },
   "gpt-5.4-nano": { jsonSchema: false, jsonObject: true, vision: true, reasoning: true },
   "gpt-5-mini": { jsonSchema: false, jsonObject: true, vision: true, reasoning: true },
+  "gpt-5.4-mini": { jsonSchema: false, jsonObject: true, vision: true, reasoning: true },
   "gemini-2.5-flash": { jsonSchema: false, jsonObject: true, vision: true },
   "mimo-v2.5": { jsonSchema: false, jsonObject: true, vision: false },
   "claude-3.5-sonnet": { jsonSchema: false, jsonObject: false, vision: true },

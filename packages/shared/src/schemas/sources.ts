@@ -10,6 +10,7 @@ export const LLM_MODELS = [
   "gemini-2.5-flash",
   "gpt-5.4-nano",
   "gpt-5-mini",
+  "gpt-5.4-mini",
 ] as const;
 export const LlmModelSchema = z.enum(LLM_MODELS);
 export type LlmModel = z.infer<typeof LlmModelSchema>;
