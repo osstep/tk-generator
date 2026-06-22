@@ -27,7 +27,20 @@ import {
   buildDedupPrompt,
   DedupVerdictSchema,
 } from "../llm/prompts/v4/dedup.js";
+import { capabilitiesFor } from "../llm/models.js";
 import { publish } from "./jobRegistry.js";
+
+/**
+ * Per-stage budget cap. For non-reasoning models we apply Math.min(envMax,
+ * stageCap) — most stages produce short output, no need to allocate 8k+ tokens
+ * for a Plan that produces ~1k of structured JSON. For reasoning models
+ * (gpt-5-*, o-series) hidden chain-of-thought is counted in
+ * max_completion_tokens, and a small stage cap leaves no budget to even start
+ * emitting the JSON. In that case we ignore stageCap and use the full envMax.
+ */
+function stageBudget(envMax: number, stageCap: number, isReasoning: boolean): number {
+  return isReasoning ? envMax : Math.min(envMax, stageCap);
+}
 
 const TestCaseEnvelopeSchema = z.object({ test_cases: TestCaseListSchema });
 
@@ -89,6 +102,7 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
     maxTokens,
   } = args;
 
+  const isReasoning = capabilitiesFor(model).reasoning === true;
   const usage: TokenUsageRecord = { total: emptyStage() };
   const persistUsage = async () => {
     try {
@@ -117,7 +131,7 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
       schemaName: "RequirementsSpec",
       messages: planMessages,
       model,
-      maxTokens: Math.min(maxTokens, 2500),
+      maxTokens: stageBudget(maxTokens, 2500, isReasoning),
       temperature: 0.2,
       onUsage: (u) => {
         usage.plan = addStage(emptyStage(), u);
@@ -167,7 +181,7 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
             schemaName: "TestCaseEnvelope.Access",
             messages: buildAccessPrompt({ jiraKey: jira.key, slice: slices.access }),
             model,
-            maxTokens: Math.min(maxTokens, 3000),
+            maxTokens: stageBudget(maxTokens, 3000, isReasoning),
             temperature: 0.4,
             onUsage: (u) => {
               generatePerSlice.access = addStage(emptyStage(), u);
@@ -227,7 +241,7 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
             schemaName: "TestCaseEnvelope.Negative",
             messages: buildNegativePrompt({ jiraKey: jira.key, slice: slices.negative }),
             model,
-            maxTokens: Math.min(maxTokens, 3500),
+            maxTokens: stageBudget(maxTokens, 3500, isReasoning),
             temperature: 0.4,
             onUsage: (u) => {
               generatePerSlice.negative = addStage(emptyStage(), u);
@@ -250,7 +264,7 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
               slice: slices.validation,
             }),
             model,
-            maxTokens: Math.min(maxTokens, 2500),
+            maxTokens: stageBudget(maxTokens, 2500, isReasoning),
             temperature: 0.3,
             onUsage: (u) => {
               generatePerSlice.validation = addStage(emptyStage(), u);
@@ -322,7 +336,7 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
       schemaName: "DedupVerdict",
       messages: dedupMessages,
       model,
-      maxTokens: Math.min(maxTokens, 2500),
+      maxTokens: stageBudget(maxTokens, 2500, isReasoning),
       temperature: 0.1,
       onUsage: (u) => {
         usage.dedup = addStage(usage.dedup ?? emptyStage(), u);
@@ -355,7 +369,7 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
       schemaName: "CritiqueIssueList",
       messages: findMessages,
       model,
-      maxTokens: Math.min(maxTokens, 3000),
+      maxTokens: stageBudget(maxTokens, 3000, isReasoning),
       temperature: 0.2,
       onUsage: (u) => {
         usage.critique = addStage(usage.critique ?? emptyStage(), u);
