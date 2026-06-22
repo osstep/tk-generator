@@ -6,6 +6,12 @@ export const JobStatusSchema = z.enum([
   "fetching_sources",
   "rendering_figma",
   "calling_llm",
+  // Plan-stage finished and spec persisted; pipeline is paused waiting for the
+  // user to review the spec and trigger case generation explicitly.
+  "plan_ready",
+  // After the user kicks off case generation on a plan_ready job — fan-out
+  // generators + dedup + critique are running. Same job id continues.
+  "generating_cases",
   "persisting",
   "done",
   "failed",

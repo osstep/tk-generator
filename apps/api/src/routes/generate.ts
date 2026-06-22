@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { GenerateRequestSchema } from "@tk/shared";
-import { runPipeline } from "../services/pipeline.js";
+import { runPlanOnly } from "../services/pipeline.js";
 import { createJobChannel } from "../services/jobRegistry.js";
 import type { Config } from "../config.js";
 import type { LLMClient } from "../llm/LLMClient.js";
@@ -30,8 +30,11 @@ export async function registerGenerateRoute(app: FastifyInstance, deps: RouteDep
     });
     createJobChannel(job.id);
 
-    // Fire and forget — pipeline emits SSE events and persists results.
-    void runPipeline(job.id, parsed.data, {
+    // Fire and forget — Phase 1 (fetch sources + Plan). The job will stop in
+    // `plan_ready` status; the client then triggers Phase 2 via POST
+    // /api/jobs/:id/generate-cases once the user has reviewed the spec.
+    // Mock mode (?mock=1) shortcuts to `done` with canned cases.
+    void runPlanOnly(job.id, parsed.data, {
       prisma: app.prisma,
       config: deps.config,
       llm: deps.llm,

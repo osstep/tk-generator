@@ -7,9 +7,35 @@ import { parseJsonWithLocation } from "../lib/jsonParse";
 type StageUsage = { prompt: number; completion: number; total: number };
 type TokenUsage = {
   plan?: StageUsage;
-  generate?: StageUsage;
+  // The downstream `generate` record has per-slice + total entries; only
+  // `.total` is rendered.
+  generate?: { total?: StageUsage };
+  dedup?: StageUsage;
   critique?: StageUsage;
   total?: StageUsage;
+};
+
+type UiState = {
+  name?: string;
+  description?: string;
+  available_actions?: string[];
+  visible_elements?: string[];
+  entered_by?: string;
+  is_terminal?: boolean;
+};
+
+type StateTransition = {
+  trigger: string;
+  result: string;
+  from_state?: string;
+  to_state?: string;
+  time_based?: boolean;
+};
+
+type NegativeScenario = {
+  trigger: string;
+  expected: string;
+  source?: "ac" | "inferred";
 };
 
 type RequirementsSpec = {
@@ -19,9 +45,17 @@ type RequirementsSpec = {
   actors?: { role: string; notes?: string }[];
   entry_points?: { path: string; constraint?: string }[];
   ui_elements?: { label: string; kind: string; constraints?: string }[];
-  rules?: { id: string; rule: string; boundaries?: string[] }[];
+  rules?: {
+    id: string;
+    rule: string;
+    boundaries?: string[];
+    test_category?: "boundary" | "format" | "required" | "business";
+  }[];
   prohibitions?: string[];
-  state_transitions?: { trigger: string; result: string }[];
+  state_transitions?: StateTransition[];
+  ui_states?: UiState[];
+  negative_scenarios?: NegativeScenario[];
+  risk_areas?: string[];
   open_questions?: string[];
 };
 
@@ -35,7 +69,8 @@ export function PlanSpecViewer() {
   const jobId = useAppStore((s) => s.jobId);
   const showToast = useAppStore((s) => s.showToast);
   const refreshJobMeta = useAppStore((s) => s.refreshJobMeta);
-  const regenerateFromSpec = useAppStore((s) => s.regenerateFromSpec);
+  const generateCases = useAppStore((s) => s.generateCases);
+  const status = useAppStore((s) => s.status);
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editJson, setEditJson] = useState("");
@@ -49,6 +84,12 @@ export function PlanSpecViewer() {
       setEditError(null);
     }
   }, [editing, planSpec]);
+
+  // Auto-expand the viewer when Phase 1 has finished so the user lands
+  // directly on the spec to review without an extra click.
+  useEffect(() => {
+    if (status === "plan_ready") setExpanded(true);
+  }, [status]);
 
   if (!planSpec && !tokenUsage) return null;
 
@@ -92,15 +133,19 @@ export function PlanSpecViewer() {
     }
   };
 
-  const regenerate = async () => {
+  const runGenerateCases = async () => {
     if (!jobId || regenerating) return;
     setRegenerating(true);
     try {
-      await regenerateFromSpec();
+      await generateCases();
     } finally {
       setRegenerating(false);
     }
   };
+
+  const planReady = status === "plan_ready";
+  const generatingCases =
+    status === "generating_cases" || status === "persisting" || regenerating;
 
   return (
     <div className="plan-spec">
@@ -117,12 +162,24 @@ export function PlanSpecViewer() {
         {tokenUsage?.total && (
           <span className="plan-spec-tokens">
             tokens: plan {formatNumber(tokenUsage.plan?.total ?? 0)} · gen{" "}
-            {formatNumber(tokenUsage.generate?.total ?? 0)} · crit{" "}
+            {formatNumber(tokenUsage.generate?.total?.total ?? 0)} · dedup{" "}
+            {formatNumber(tokenUsage.dedup?.total ?? 0)} · crit{" "}
             {formatNumber(tokenUsage.critique?.total ?? 0)} · Σ{" "}
             {formatNumber(tokenUsage.total.total)}
           </span>
         )}
       </div>
+
+      {planReady && !editing && (
+        <div className="plan-spec-cta">
+          <p>
+            Спецификация извлечена. Проверь, что система всё поняла правильно
+            (особенно <strong>ui_states</strong>, <strong>rules</strong> и{" "}
+            <strong>negative_scenarios</strong>) — при необходимости отредактируй,
+            затем запусти генерацию тест-кейсов.
+          </p>
+        </div>
+      )}
 
       {expanded && editing && (
         <div className="plan-spec-body">
@@ -232,7 +289,11 @@ export function PlanSpecViewer() {
               <ul>
                 {planSpec.rules.map((r, i) => (
                   <li key={i}>
-                    <strong>{r.id}</strong>: {r.rule}
+                    <strong>{r.id}</strong>{" "}
+                    {r.test_category && (
+                      <span className="plan-spec-kind">{r.test_category}</span>
+                    )}{" "}
+                    {r.rule}
                     {r.boundaries && r.boundaries.length > 0 && (
                       <ul>
                         {r.boundaries.map((b, j) => (
@@ -242,6 +303,75 @@ export function PlanSpecViewer() {
                         ))}
                       </ul>
                     )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {planSpec.ui_states && planSpec.ui_states.length > 0 && (
+            <section className="plan-spec-section">
+              <h4>UI states</h4>
+              <ul>
+                {planSpec.ui_states.map((s, i) => (
+                  <li key={i}>
+                    <strong>{s.name}</strong>
+                    {s.is_terminal && (
+                      <span className="plan-spec-kind" title="Конечное состояние">
+                        terminal
+                      </span>
+                    )}
+                    {s.description ? ` — ${s.description}` : ""}
+                    <ul>
+                      {s.entered_by && (
+                        <li>
+                          <em>entered_by:</em> {s.entered_by}
+                        </li>
+                      )}
+                      {s.available_actions && s.available_actions.length > 0 && (
+                        <li>
+                          <em>actions:</em>{" "}
+                          {s.available_actions
+                            .map((a) => `«${a}»`)
+                            .join(", ")}
+                        </li>
+                      )}
+                      {s.visible_elements && s.visible_elements.length > 0 && (
+                        <li>
+                          <em>visible:</em>{" "}
+                          {s.visible_elements.slice(0, 5).join(" · ")}
+                          {s.visible_elements.length > 5
+                            ? ` … (+${s.visible_elements.length - 5})`
+                            : ""}
+                        </li>
+                      )}
+                    </ul>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {planSpec.state_transitions && planSpec.state_transitions.length > 0 && (
+            <section className="plan-spec-section">
+              <h4>State transitions</h4>
+              <ul>
+                {planSpec.state_transitions.map((t, i) => (
+                  <li key={i}>
+                    {t.from_state && t.to_state ? (
+                      <code>
+                        {t.from_state} → {t.to_state}
+                      </code>
+                    ) : null}
+                    {t.time_based && (
+                      <span
+                        className="plan-spec-kind"
+                        title="Переход без действия пользователя (по таймеру / событию системы)"
+                      >
+                        time-based
+                      </span>
+                    )}{" "}
+                    <em>{t.trigger}</em> → {t.result}
                   </li>
                 ))}
               </ul>
@@ -259,16 +389,41 @@ export function PlanSpecViewer() {
             </section>
           )}
 
-          {planSpec.state_transitions && planSpec.state_transitions.length > 0 && (
+          {planSpec.negative_scenarios && planSpec.negative_scenarios.length > 0 && (
             <section className="plan-spec-section">
-              <h4>State transitions</h4>
+              <h4>Negative scenarios</h4>
               <ul>
-                {planSpec.state_transitions.map((t, i) => (
+                {planSpec.negative_scenarios.map((n, i) => (
                   <li key={i}>
-                    <em>{t.trigger}</em> → {t.result}
+                    {n.source && (
+                      <span
+                        className="plan-spec-kind"
+                        title={
+                          n.source === "ac"
+                            ? "Явно требуется в Jira AC"
+                            : "Типовой риск, добавлен Plan'ом"
+                        }
+                      >
+                        {n.source}
+                      </span>
+                    )}{" "}
+                    <em>{n.trigger}</em> → {n.expected}
                   </li>
                 ))}
               </ul>
+            </section>
+          )}
+
+          {planSpec.risk_areas && planSpec.risk_areas.length > 0 && (
+            <section className="plan-spec-section">
+              <h4>Risk areas</h4>
+              <div className="plan-spec-tags">
+                {planSpec.risk_areas.map((r, i) => (
+                  <span key={i} className="plan-spec-tag">
+                    {r}
+                  </span>
+                ))}
+              </div>
             </section>
           )}
 
@@ -287,17 +442,30 @@ export function PlanSpecViewer() {
             <button type="button" className="btn-ghost" onClick={copy}>
               Скопировать JSON
             </button>
-            <button type="button" className="btn-ghost" onClick={startEdit}>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={startEdit}
+              disabled={generatingCases}
+            >
               Редактировать спеку
             </button>
             <button
               type="button"
               className="btn-accent"
-              onClick={() => void regenerate()}
-              disabled={regenerating}
-              title="Запустить новый job только с Generate + Critique (без повторного Plan и Figma — экономит ~70% токенов)"
+              onClick={() => void runGenerateCases()}
+              disabled={generatingCases}
+              title={
+                planReady
+                  ? "Запустить генераторы + dedup + critique на этой спеке"
+                  : "Перезапустить генерацию кейсов на текущей спеке — полезно после правок"
+              }
             >
-              {regenerating ? "Запуск..." : "Перегенерить из спеки"}
+              {generatingCases
+                ? "Запуск..."
+                : planReady
+                  ? "Сгенерировать тест-кейсы"
+                  : "Перегенерировать кейсы из спеки"}
             </button>
           </div>
         </div>

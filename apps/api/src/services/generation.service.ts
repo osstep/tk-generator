@@ -76,6 +76,25 @@ export interface GenerateTestCasesArgs {
   maxTokens: number;
 }
 
+export interface RunPlanStageArgs {
+  jobId: string;
+  jira: JiraInput;
+  confluenceMarkdown?: string;
+  figmaImages?: FigmaImage[];
+  llm: LLMClient;
+  prisma: PrismaClient;
+  maxTokens: number;
+}
+
+export interface RunDownstreamStagesArgs {
+  jobId: string;
+  jira: JiraInput;
+  spec: RequirementsSpec;
+  llm: LLMClient;
+  prisma: PrismaClient;
+  maxTokens: number;
+}
+
 /**
  * Three-stage LLM generation:
  *   1. Plan:     Jira + Figma → RequirementsSpec
@@ -106,45 +125,53 @@ function addStage(acc: StageUsage, u: LLMTokenUsage): StageUsage {
   };
 }
 
-export async function generateTestCases(args: GenerateTestCasesArgs): Promise<TestCase[]> {
-  const {
-    jobId,
-    jira,
-    confluenceMarkdown,
-    figmaImages,
-    precomputedSpec,
-    llm,
-    prisma,
-    maxTokens,
-  } = args;
+function mergeUsageRecord(persisted: unknown): TokenUsageRecord {
+  const fresh: TokenUsageRecord = { total: emptyStage() };
+  if (!persisted || typeof persisted !== "object") return fresh;
+  const p = persisted as Partial<TokenUsageRecord>;
+  if (p.plan) fresh.plan = { ...p.plan };
+  if (p.generate) fresh.generate = { ...p.generate };
+  if (p.dedup) fresh.dedup = { ...p.dedup };
+  if (p.critique) fresh.critique = { ...p.critique };
+  if (p.total) fresh.total = { ...p.total };
+  return fresh;
+}
 
-  // Both PLAN_MODEL and WORK_MODEL are currently reasoning models in the gpt-5
-  // family; the flag is read per-stage rather than once to stay correct if the
-  // pair is ever changed.
-  const isPlanReasoning = capabilitiesFor(PLAN_MODEL).reasoning === true;
-  const isWorkReasoning = capabilitiesFor(WORK_MODEL).reasoning === true;
-  const usage: TokenUsageRecord = { total: emptyStage() };
-  const persistUsage = async () => {
-    try {
-      await prisma.job.update({
-        where: { id: jobId },
-        data: { tokenUsage: usage as unknown as object },
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      publish(jobId, { type: "log", message: `Token usage persist skipped: ${msg}` });
-    }
-  };
-
-  // Stage 1 — Plan (skipped if a precomputed spec was provided)
-  let spec: RequirementsSpec;
-  if (precomputedSpec) {
-    spec = precomputedSpec;
-    publish(jobId, {
-      type: "log",
-      message: `Plan: skipped, using saved spec (rules=${spec.rules.length}, ui=${spec.ui_elements.length}, entry=${spec.entry_points.length})`,
+async function persistUsageRecord(
+  prisma: PrismaClient,
+  jobId: string,
+  usage: TokenUsageRecord,
+): Promise<void> {
+  try {
+    await prisma.job.update({
+      where: { id: jobId },
+      data: { tokenUsage: usage as unknown as object },
     });
-  } else {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    publish(jobId, { type: "log", message: `Token usage persist skipped: ${msg}` });
+  }
+}
+
+/**
+ * Stage 1 only — extract a RequirementsSpec from Jira / Confluence / Figma
+ * sources. Used by the two-phase pipeline: the API now stops here, persists
+ * the spec, and waits for the user to review/edit it before kicking off
+ * downstream stages via runDownstreamStages.
+ *
+ * Persists the spec and `usage.plan` to the DB. Returns the spec (parsed)
+ * so the caller can decide what status to publish next.
+ */
+export async function runPlanStage(args: RunPlanStageArgs): Promise<{
+  spec: RequirementsSpec;
+  usage: TokenUsageRecord;
+}> {
+  const { jobId, jira, confluenceMarkdown, figmaImages, llm, prisma, maxTokens } = args;
+  const isPlanReasoning = capabilitiesFor(PLAN_MODEL).reasoning === true;
+  const usage: TokenUsageRecord = { total: emptyStage() };
+  let spec: RequirementsSpec;
+
+  {
     const planMessages = buildPlanPrompt({ jira, confluenceMarkdown, figmaImages });
     const callPlan = (extraInstruction?: string) =>
       llm.generateStructured({
@@ -240,6 +267,30 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
     const msg = err instanceof Error ? err.message : String(err);
     publish(jobId, { type: "log", message: `Plan spec persist skipped: ${msg}` });
   }
+
+  return { spec, usage };
+}
+
+/**
+ * Stages 2+ — given an existing RequirementsSpec, run the 5-way generator
+ * fan-out, dedup, and critique (find + apply). Used by the two-phase pipeline:
+ * after the user reviews/edits the spec from runPlanStage, this finishes the
+ * job. Existing job.tokenUsage (typically containing the Plan-stage figures)
+ * is read once and accumulated on top.
+ */
+export async function runDownstreamStages(
+  args: RunDownstreamStagesArgs,
+): Promise<TestCase[]> {
+  const { jobId, jira, spec, llm, prisma, maxTokens } = args;
+  const isWorkReasoning = capabilitiesFor(WORK_MODEL).reasoning === true;
+
+  // Seed the local usage record with whatever the Plan-stage already persisted
+  // so the final tokenUsage row reflects both phases together.
+  const existing = await prisma.job
+    .findUnique({ where: { id: jobId }, select: { tokenUsage: true } })
+    .catch(() => null);
+  const usage: TokenUsageRecord = mergeUsageRecord(existing?.tokenUsage);
+  const persistUsage = () => persistUsageRecord(prisma, jobId, usage);
 
   // Stage 2 — Generate (specialised, parallel fan-out)
   //
@@ -506,4 +557,34 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
   });
 
   return finalCases;
+}
+
+/**
+ * Convenience entrypoint that combines runPlanStage + runDownstreamStages.
+ * Kept for backward compatibility with callers (and tests) that want the
+ * single-call "do everything" semantics. The HTTP pipeline does NOT use this
+ * — it calls the two stages separately so the user can review/edit the spec
+ * between them.
+ */
+export async function generateTestCases(args: GenerateTestCasesArgs): Promise<TestCase[]> {
+  const { precomputedSpec, ...rest } = args;
+  let spec: RequirementsSpec;
+  if (precomputedSpec) {
+    spec = precomputedSpec;
+    publish(args.jobId, {
+      type: "log",
+      message: `Plan: skipped, using saved spec (rules=${spec.rules.length}, ui=${spec.ui_elements.length}, entry=${spec.entry_points.length})`,
+    });
+  } else {
+    const result = await runPlanStage(rest);
+    spec = result.spec;
+  }
+  return runDownstreamStages({
+    jobId: rest.jobId,
+    jira: rest.jira,
+    spec,
+    llm: rest.llm,
+    prisma: rest.prisma,
+    maxTokens: rest.maxTokens,
+  });
 }

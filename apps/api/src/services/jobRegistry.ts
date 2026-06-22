@@ -21,6 +21,22 @@ export function getJobChannel(jobId: string): JobEmitter | undefined {
   return emitters.get(jobId);
 }
 
+/**
+ * Get an existing channel for the job, or create a fresh one. Used by the
+ * Phase 2 (generate-cases) endpoint — by the time the user triggers it the
+ * Phase 1 channel may have been closed and GC'd (it lingers ~5 min after
+ * `done`/`error`). Resubscribing without this would silently drop SSE
+ * events.
+ */
+export function ensureJobChannel(jobId: string): JobEmitter {
+  const existing = emitters.get(jobId);
+  if (existing) {
+    existing.closed = false;
+    return existing;
+  }
+  return createJobChannel(jobId);
+}
+
 export function publish(jobId: string, event: ProgressEvent): void {
   const ch = emitters.get(jobId);
   if (!ch) return;

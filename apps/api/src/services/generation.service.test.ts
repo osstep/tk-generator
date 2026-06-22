@@ -95,11 +95,21 @@ function makeLlm(responses: Record<string, unknown[]>, opts?: { failOn?: string 
 
 function makePrisma() {
   const updates: Array<{ data: unknown }> = [];
+  // The mock job mirrors the last persisted tokenUsage so runDownstreamStages
+  // (which reads job.tokenUsage at start to accumulate on top of Plan) sees
+  // a coherent value.
+  const jobState: { tokenUsage: unknown } = { tokenUsage: null };
   const prisma = {
     job: {
-      async update(args: { data: unknown }) {
+      async update(args: { data: { tokenUsage?: unknown } }) {
         updates.push({ data: args.data });
+        if (args.data?.tokenUsage !== undefined) {
+          jobState.tokenUsage = args.data.tokenUsage;
+        }
         return { id: "job-1" };
+      },
+      async findUnique() {
+        return { id: "job-1", tokenUsage: jobState.tokenUsage };
       },
     },
   } as unknown as PrismaClient;
