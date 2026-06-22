@@ -22,6 +22,11 @@ import { buildBusinessPrompt } from "../llm/prompts/v4/gen-business.js";
 import { buildNegativePrompt } from "../llm/prompts/v4/gen-negative.js";
 import { buildValidationPrompt } from "../llm/prompts/v4/gen-validation.js";
 import { mergeCases } from "../llm/prompts/v4/merge.js";
+import {
+  applyDedup,
+  buildDedupPrompt,
+  DedupVerdictSchema,
+} from "../llm/prompts/v4/dedup.js";
 import { publish } from "./jobRegistry.js";
 
 const TestCaseEnvelopeSchema = z.object({ test_cases: TestCaseListSchema });
@@ -54,6 +59,7 @@ type TokenUsageRecord = {
   plan?: StageUsage;
   /** Per-generator usage (access/boundary/business/negative/validation). */
   generate?: Partial<Record<GeneratorKey, StageUsage>> & { total?: StageUsage };
+  dedup?: StageUsage;
   critique?: StageUsage;
   total: StageUsage;
 };
@@ -294,14 +300,55 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
   });
   await persistUsage();
 
+  // Stage 2b — Dedup (cross-generator)
+  //
+  // The fan-out can produce overlapping cases — e.g. business writes a
+  // state_transition case for «after submit the form swaps view», and the
+  // same invariant gets restated as a prohibition «нельзя редактировать
+  // после сохранения» from a different generator. A single LLM call here
+  // identifies duplicates / mergeable pairs; we then apply the verdict
+  // deterministically in TS (no LLM rewrite) so we don't introduce
+  // fabricated content. Failure is non-fatal — we fall back to the merged
+  // list as-is.
+  let dedupedCases = generated.test_cases;
+  try {
+    const dedupMessages = buildDedupPrompt({
+      jiraKey: jira.key,
+      spec,
+      cases: dedupedCases,
+    });
+    const verdict = await llm.generateStructured({
+      schema: DedupVerdictSchema,
+      schemaName: "DedupVerdict",
+      messages: dedupMessages,
+      model,
+      maxTokens: Math.min(maxTokens, 2500),
+      temperature: 0.1,
+      onUsage: (u) => {
+        usage.dedup = addStage(usage.dedup ?? emptyStage(), u);
+        usage.total = addStage(usage.total, u);
+      },
+    });
+    const applied = applyDedup(jira.key, generated.test_cases, verdict);
+    dedupedCases = applied.cases;
+    publish(jobId, {
+      type: "log",
+      message: `Dedup: ${generated.test_cases.length} → ${dedupedCases.length} (удалено ${applied.droppedIds.length}: drops=${verdict.drops.length}, merges=${verdict.merges.length})${usage.dedup ? `, tokens=${usage.dedup.total}` : ""}`,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    publish(jobId, { type: "log", message: `Dedup skipped: ${msg}` });
+  }
+  await persistUsage();
+
   // Stage 3 — Critique (two-pass: find issues, then apply fixes)
-  let finalCases = generated.test_cases;
+  let finalCases = dedupedCases;
   try {
     // Stage 3a — find issues
     const findMessages = buildCritiqueFindPrompt({
       jiraKey: jira.key,
       spec,
-      cases: generated.test_cases,
+      cases: dedupedCases,
     });
     const found: CritiqueIssueList = await llm.generateStructured({
       schema: CritiqueIssueListSchema,
@@ -324,7 +371,7 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
     const critiqueMessages = buildCritiquePrompt({
       jiraKey: jira.key,
       spec,
-      cases: generated.test_cases,
+      cases: dedupedCases,
       issues: found.issues,
     });
     const critiqued = await llm.generateStructured({
@@ -339,9 +386,9 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
         usage.total = addStage(usage.total, u);
       },
     });
-    const before = generated.test_cases.length;
+    const before = dedupedCases.length;
     const after = critiqued.test_cases.length;
-    const beforeIds = new Set(generated.test_cases.map((c) => c.id));
+    const beforeIds = new Set(dedupedCases.map((c) => c.id));
     const afterIds = new Set(critiqued.test_cases.map((c) => c.id));
     const added = [...afterIds].filter((id) => !beforeIds.has(id)).length;
     const removed = [...beforeIds].filter((id) => !afterIds.has(id)).length;

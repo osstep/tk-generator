@@ -29,8 +29,8 @@ const SPEC: RequirementsSpec = {
 
 // SPEC above triggers 2 generators (access + boundary). Business / negative /
 // validation slices have empty inputs and are skipped, so the pipeline runs:
-//   Plan → Generate.Access → Generate.Boundary → Critique.find → Critique.apply
-// = 5 LLM calls total.
+//   Plan → Generate.Access → Generate.Boundary → Dedup → Critique.find → Critique.apply
+// = 6 LLM calls total.
 const EXPECTED_GENERATE_SCHEMAS = [
   "TestCaseEnvelope.Access",
   "TestCaseEnvelope.Boundary",
@@ -94,11 +94,12 @@ describe("generateTestCases (v4 orchestrator)", () => {
     createJobChannel("job-1");
   });
 
-  it("runs Plan → fan-out generators → Critique.find → Critique.apply in correct order", async () => {
+  it("runs Plan → fan-out generators → Dedup → Critique.find → Critique.apply in correct order", async () => {
     const llm = makeLlm({
       RequirementsSpec: [SPEC],
       "TestCaseEnvelope.Access": [{ test_cases: FAKE_CASES }],
       "TestCaseEnvelope.Boundary": [{ test_cases: FAKE_CASES }],
+      DedupVerdict: [{ drops: [], merges: [] }],
       CritiqueIssueList: [{ issues: [] }],
       TestCaseEnvelope: [{ test_cases: FAKE_CASES }],
     });
@@ -116,13 +117,14 @@ describe("generateTestCases (v4 orchestrator)", () => {
     // The two generator calls run in parallel — order is non-deterministic,
     // so compare as sets.
     expect(schemas.slice(1, 3).sort()).toEqual([...EXPECTED_GENERATE_SCHEMAS].sort());
-    expect(schemas.slice(3)).toEqual(["CritiqueIssueList", "TestCaseEnvelope"]);
+    expect(schemas.slice(3)).toEqual(["DedupVerdict", "CritiqueIssueList", "TestCaseEnvelope"]);
   });
 
   it("skips the Plan call when precomputedSpec is provided", async () => {
     const llm = makeLlm({
       "TestCaseEnvelope.Access": [{ test_cases: FAKE_CASES }],
       "TestCaseEnvelope.Boundary": [{ test_cases: FAKE_CASES }],
+      DedupVerdict: [{ drops: [], merges: [] }],
       CritiqueIssueList: [{ issues: [] }],
       TestCaseEnvelope: [{ test_cases: FAKE_CASES }],
     });
@@ -144,6 +146,7 @@ describe("generateTestCases (v4 orchestrator)", () => {
       {
         RequirementsSpec: [SPEC],
         "TestCaseEnvelope.Boundary": [{ test_cases: FAKE_CASES }],
+        DedupVerdict: [{ drops: [], merges: [] }],
         CritiqueIssueList: [{ issues: [] }],
         TestCaseEnvelope: [{ test_cases: FAKE_CASES }],
       },
@@ -167,6 +170,7 @@ describe("generateTestCases (v4 orchestrator)", () => {
         RequirementsSpec: [SPEC],
         "TestCaseEnvelope.Access": [{ test_cases: FAKE_CASES }],
         "TestCaseEnvelope.Boundary": [{ test_cases: FAKE_CASES }],
+        DedupVerdict: [{ drops: [], merges: [] }],
         CritiqueIssueList: [{ issues: [] }],
       },
       { failOn: "TestCaseEnvelope" },
@@ -191,6 +195,7 @@ describe("generateTestCases (v4 orchestrator)", () => {
       RequirementsSpec: [SPEC],
       "TestCaseEnvelope.Access": [{ test_cases: FAKE_CASES }],
       "TestCaseEnvelope.Boundary": [{ test_cases: FAKE_CASES }],
+      DedupVerdict: [{ drops: [], merges: [] }],
       CritiqueIssueList: [{ issues: [] }],
       TestCaseEnvelope: [{ test_cases: FAKE_CASES }],
     });
@@ -206,7 +211,51 @@ describe("generateTestCases (v4 orchestrator)", () => {
     const final = updates[updates.length - 1]?.data as {
       tokenUsage?: { total: { total: number } };
     };
-    // 5 LLM calls × 15 tokens = 75
-    expect(final.tokenUsage?.total.total).toBe(15 * 5);
+    // 6 LLM calls × 15 tokens = 90 (Plan + 2 generators + Dedup + Critique.find + Critique.apply)
+    expect(final.tokenUsage?.total.total).toBe(15 * 6);
+  });
+
+  it("applies dedup verdict — drops cases listed in drops", async () => {
+    const llm = makeLlm({
+      RequirementsSpec: [SPEC],
+      "TestCaseEnvelope.Access": [
+        {
+          test_cases: [
+            { ...FAKE_CASES[0], id: "ТК-X-1-01", title: "access happy" },
+          ],
+        },
+      ],
+      "TestCaseEnvelope.Boundary": [
+        {
+          test_cases: [
+            { ...FAKE_CASES[0], id: "ТК-X-1-02", title: "boundary case" },
+          ],
+        },
+      ],
+      // Dedup drops the access case (renumbered ТК-X-1-01 after merge).
+      DedupVerdict: [
+        { drops: [{ case_id: "ТК-X-1-01", reason: "covered by boundary" }], merges: [] },
+      ],
+      CritiqueIssueList: [{ issues: [] }],
+      // Critique.apply gets the deduped list of 1 case.
+      TestCaseEnvelope: [
+        {
+          test_cases: [
+            { ...FAKE_CASES[0], id: "ТК-X-1-01", title: "boundary case" },
+          ],
+        },
+      ],
+    });
+    const { prisma } = makePrisma();
+    const result = await generateTestCases({
+      jobId: "job-1",
+      jira: { key: "X-1", summary: "s", description: "d" },
+      llm,
+      prisma,
+      model: "gpt-4.1-mini",
+      maxTokens: 8000,
+    });
+    expect(result).toHaveLength(1);
+    expect(result[0]?.title).toBe("boundary case");
   });
 });
