@@ -71,6 +71,18 @@ export const RequirementsSpecSchema = z.object({
         id: FlexibleString.default(""),
         rule: FlexibleString.default(""),
         boundaries: FlexibleStringArray.default([]),
+        // Test technique that should be applied to this rule. Used by the
+        // router to dispatch the rule to a specialised generator.
+        //   boundary — числовые / временные / длиннотные ограничения с явной тройкой границ.
+        //   format   — валидация формата (email/url/phone/password) без числовых границ.
+        //   required — поле обязательно для заполнения.
+        //   business — нечисловое правило поведения (запрет редактирования, видимость, и т.п.).
+        test_category: z
+          .preprocess(
+            (v) => (typeof v === "string" ? v.toLowerCase() : v),
+            z.enum(["boundary", "format", "required", "business"]),
+          )
+          .default("business"),
       }),
     )
     .default([]),
@@ -83,6 +95,36 @@ export const RequirementsSpecSchema = z.object({
       }),
     )
     .default([]),
+  /**
+   * Внешние / инфраструктурные сбои, которые могут произойти во время
+   * пользовательского сценария: отказ сети при сабмите, истечение сессии,
+   * конкурентное редактирование, отказ внешнего API, race-condition и т.п.
+   * Не дублируют rules.boundaries — это другой класс негатива.
+   *
+   * source: "ac" — из критериев приёмки Jira; "inferred" — типовой риск для
+   * этого класса фич, добавленный Plan'ом сверх AC. Critique/Dedup может
+   * фильтровать "inferred" если они шумят.
+   */
+  negative_scenarios: z
+    .array(
+      z.object({
+        trigger: FlexibleString.default(""),
+        expected: FlexibleString.default(""),
+        source: z
+          .preprocess(
+            (v) => (typeof v === "string" ? v.toLowerCase() : v),
+            z.enum(["ac", "inferred"]),
+          )
+          .default("inferred"),
+      }),
+    )
+    .default([]),
+  /**
+   * Теги областей риска для этой фичи. Не кейсы сами по себе — направляют
+   * фокус негативного генератора. Примеры: "network", "session", "rbac",
+   * "concurrency", "external-api", "race-condition".
+   */
+  risk_areas: FlexibleStringArray.default([]),
   open_questions: FlexibleStringArray.default([]),
 });
 

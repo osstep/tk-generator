@@ -12,9 +12,18 @@ const SPEC: RequirementsSpec = {
   actors: [{ role: "user", notes: "" }],
   entry_points: [{ path: "/x", constraint: "" }],
   ui_elements: [{ label: "f", kind: "text-field", constraints: "" }],
-  rules: [{ id: "FR-1", rule: "rule", boundaries: ["−1", "ровно", "+1"] }],
+  rules: [
+    {
+      id: "FR-1",
+      rule: "rule",
+      boundaries: ["−1", "ровно", "+1"],
+      test_category: "boundary",
+    },
+  ],
   prohibitions: [],
   state_transitions: [],
+  negative_scenarios: [],
+  risk_areas: [],
   open_questions: [],
 };
 
