@@ -7,8 +7,11 @@ import { fetchConfluencePage } from "./confluence.service.js";
 import { fetchFigmaFrames, type FigmaFrame } from "./figma.service.js";
 import { publish } from "./jobRegistry.js";
 import { MOCK_TEST_CASES } from "./mockCases.js";
-import { generateTestCases } from "./generation.service.js";
-import type { RequirementsSpec } from "../llm/prompts/v3/types.js";
+import { runPlanStage, runDownstreamStages } from "./generation.service.js";
+import {
+  RequirementsSpecSchema,
+  type RequirementsSpec,
+} from "../llm/prompts/v3/types.js";
 
 export interface PipelineDeps {
   prisma: PrismaClient;
@@ -18,7 +21,15 @@ export interface PipelineDeps {
   useMocks?: boolean;
 }
 
-export async function runPipeline(
+/**
+ * Phase 1 — fetch sources + Plan only. Stops with status `plan_ready` so the
+ * user can review (and optionally edit) the extracted RequirementsSpec
+ * before kicking off the expensive downstream generators via runGenerateCases.
+ *
+ * In mock mode, we skip the LLM entirely and immediately move the job to
+ * `done` with the canned mock cases — there's no spec to review.
+ */
+export async function runPlanOnly(
   jobId: string,
   request: GenerateRequest,
   deps: PipelineDeps,
@@ -55,7 +66,10 @@ export async function runPipeline(
         confluenceMarkdown = confluenceRes.value;
         publish(jobId, { type: "log", message: "Confluence: страница загружена" });
       } else if (confluenceRes.status === "rejected") {
-        publish(jobId, { type: "log", message: `Confluence пропущен: ${describeError(confluenceRes.reason)}` });
+        publish(jobId, {
+          type: "log",
+          message: `Confluence пропущен: ${describeError(confluenceRes.reason)}`,
+        });
       }
 
       if (request.figmaUrl) {
@@ -63,50 +77,46 @@ export async function runPipeline(
         publish(jobId, { type: "status", status: "rendering_figma" });
         try {
           figmaImages = await fetchFigmaFrames(request.figmaUrl, { config });
-          publish(jobId, { type: "log", message: `Figma: ${figmaImages.length} макет(ов) загружено` });
+          publish(jobId, {
+            type: "log",
+            message: `Figma: ${figmaImages.length} макет(ов) загружено`,
+          });
         } catch (err) {
-          publish(jobId, { type: "log", message: `Figma пропущен: ${describeError(err)}` });
+          publish(jobId, {
+            type: "log",
+            message: `Figma пропущен: ${describeError(err)}`,
+          });
         }
       }
+    }
+
+    if (useMocks) {
+      // Mock mode bypasses the spec review step — no spec to review when the
+      // cases are canned. Immediately finalise the job with mock cases.
+      await updateStatus(prisma, jobId, "calling_llm");
+      publish(jobId, { type: "status", status: "calling_llm" });
+      await new Promise((r) => setTimeout(r, 800));
+      await persistCases(prisma, jobId, MOCK_TEST_CASES);
+      await updateStatus(prisma, jobId, "done");
+      publish(jobId, { type: "done", testCases: MOCK_TEST_CASES });
+      return;
     }
 
     await updateStatus(prisma, jobId, "calling_llm");
     publish(jobId, { type: "status", status: "calling_llm" });
 
-    let cases: TestCase[];
-    if (useMocks) {
-      await new Promise((r) => setTimeout(r, 800));
-      cases = MOCK_TEST_CASES;
-    } else {
-      cases = await generateTestCases({
-        jobId,
-        jira,
-        confluenceMarkdown,
-        figmaImages,
-        llm,
-        prisma,
-        maxTokens: config.LLM_MAX_TOKENS,
-      });
-    }
-
-    await updateStatus(prisma, jobId, "persisting");
-    publish(jobId, { type: "status", status: "persisting" });
-
-    await prisma.testCase.deleteMany({ where: { jobId } });
-    await prisma.testCase.createMany({
-      data: cases.map((tc, i) => ({
-        jobId,
-        externalId: tc.id,
-        title: tc.title,
-        priority: tc.priority,
-        preconditions: tc.preconditions,
-        steps: tc.steps as unknown as object,
-        position: i,
-      })),
+    await runPlanStage({
+      jobId,
+      jira,
+      confluenceMarkdown,
+      figmaImages,
+      llm,
+      prisma,
+      maxTokens: config.LLM_MAX_TOKENS,
     });
 
-    await updateStatus(prisma, jobId, "done");
-    publish(jobId, { type: "done", testCases: cases });
+    await updateStatus(prisma, jobId, "plan_ready");
+    publish(jobId, { type: "status", status: "plan_ready" });
   } catch (err) {
     const message = describeError(err);
     await prisma.job.update({
@@ -117,40 +127,50 @@ export async function runPipeline(
   }
 }
 
-async function updateStatus(prisma: PrismaClient, jobId: string, status: string) {
-  await prisma.job.update({ where: { id: jobId }, data: { status } });
-}
-
-export interface RegenerateFromSpecArgs {
-  jiraUrl: string;
-  spec: RequirementsSpec;
+export interface RunGenerateCasesArgs {
+  /** Optional override; if absent, the persisted job.planSpec is used. */
+  spec?: RequirementsSpec;
 }
 
 /**
- * Re-runs only Generate + Critique using a saved spec. No Jira / Confluence /
- * Figma fetches; no Plan-stage LLM call. Useful for fast iteration after the
- * user manually corrects the planSpec.
+ * Phase 2 — given a job that already has a persisted planSpec (typically in
+ * status `plan_ready` after runPlanOnly), run the 5-way generator fan-out +
+ * dedup + critique on the SAME job. Overwrites any existing test_cases.
+ *
+ * Idempotent: invoking it again on a `done` job re-runs the downstream
+ * stages from the saved spec — useful if the user edits the spec and wants
+ * fresh cases without re-fetching sources.
  */
-export async function runRegenerateFromSpec(
+export async function runGenerateCases(
   jobId: string,
-  args: RegenerateFromSpecArgs,
+  args: RunGenerateCasesArgs,
   deps: PipelineDeps,
 ): Promise<void> {
   const { prisma, config, llm } = deps;
   try {
-    const jiraKey = parseJiraKey(args.jiraUrl);
+    const job = await prisma.job.findUnique({ where: { id: jobId } });
+    if (!job) throw new Error("Job not found");
+    const candidate = args.spec ?? job.planSpec;
+    const parsed = RequirementsSpecSchema.safeParse(candidate);
+    if (!parsed.success) {
+      throw new Error(
+        "Job has no valid planSpec — run a full generation (Plan) first.",
+      );
+    }
+    const spec = parsed.data;
+    const jiraKey = parseJiraKey(job.jiraUrl);
 
-    await updateStatus(prisma, jobId, "calling_llm");
-    publish(jobId, { type: "status", status: "calling_llm" });
+    await updateStatus(prisma, jobId, "generating_cases");
+    publish(jobId, { type: "status", status: "generating_cases" });
     publish(jobId, {
       type: "log",
-      message: `Regenerate from saved spec (Jira ${jiraKey})`,
+      message: `Generate cases from saved spec (Jira ${jiraKey}, rules=${spec.rules.length}, ui_states=${spec.ui_states.length})`,
     });
 
-    const cases = await generateTestCases({
+    const cases = await runDownstreamStages({
       jobId,
       jira: { key: jiraKey, summary: "", description: "" },
-      precomputedSpec: args.spec,
+      spec,
       llm,
       prisma,
       maxTokens: config.LLM_MAX_TOKENS,
@@ -158,19 +178,7 @@ export async function runRegenerateFromSpec(
 
     await updateStatus(prisma, jobId, "persisting");
     publish(jobId, { type: "status", status: "persisting" });
-
-    await prisma.testCase.deleteMany({ where: { jobId } });
-    await prisma.testCase.createMany({
-      data: cases.map((tc, i) => ({
-        jobId,
-        externalId: tc.id,
-        title: tc.title,
-        priority: tc.priority,
-        preconditions: tc.preconditions,
-        steps: tc.steps as unknown as object,
-        position: i,
-      })),
-    });
+    await persistCases(prisma, jobId, cases);
 
     await updateStatus(prisma, jobId, "done");
     publish(jobId, { type: "done", testCases: cases });
@@ -182,6 +190,29 @@ export async function runRegenerateFromSpec(
     });
     publish(jobId, { type: "error", message });
   }
+}
+
+async function persistCases(
+  prisma: PrismaClient,
+  jobId: string,
+  cases: TestCase[],
+): Promise<void> {
+  await prisma.testCase.deleteMany({ where: { jobId } });
+  await prisma.testCase.createMany({
+    data: cases.map((tc, i) => ({
+      jobId,
+      externalId: tc.id,
+      title: tc.title,
+      priority: tc.priority,
+      preconditions: tc.preconditions,
+      steps: tc.steps as unknown as object,
+      position: i,
+    })),
+  });
+}
+
+async function updateStatus(prisma: PrismaClient, jobId: string, status: string) {
+  await prisma.job.update({ where: { id: jobId }, data: { status } });
 }
 
 function describeError(err: unknown): string {

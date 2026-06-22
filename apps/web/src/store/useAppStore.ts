@@ -52,7 +52,11 @@ interface AppState {
   reset: () => void;
   generate: (opts?: { mock?: boolean }) => Promise<void>;
   attachToJob: (jobId: string) => void;
-  regenerateFromSpec: () => Promise<void>;
+  /**
+   * Phase 2 — kick off case generation against the current job's saved spec.
+   * Re-used after the user edits the spec from the plan_ready state.
+   */
+  generateCases: () => Promise<void>;
 }
 
 let toastSeq = 0;
@@ -252,11 +256,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 
-  async regenerateFromSpec() {
+  async generateCases() {
     const { jobId } = get();
     if (!jobId) return;
     set({
-      status: "pending",
+      status: "generating_cases",
       cases: [],
       error: null,
       logs: [],
@@ -264,31 +268,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       view: "current",
     });
     try {
-      const { jobId: newId } = await api.regenerateFromSpec(jobId);
-      try {
-        const job = await api.getJob(newId);
-        set({
-          jobId: job.id,
-          status: job.status,
-          cases: job.testCases,
-          error: job.error ?? null,
-          planSpec: job.planSpec ?? null,
-          tokenUsage: job.tokenUsage ?? null,
-          sources: {
-            jira: job.jiraUrl,
-            confluence: job.confluenceUrl ?? "",
-            figma: job.figmaUrl ?? "",
-          },
-        });
-      } catch {
-        set({ jobId: newId });
-      }
-      get().attachToJob(newId);
-      get().showToast("Запущена перегенерация из спеки");
+      await api.generateCases(jobId);
+      get().attachToJob(jobId);
+      get().showToast("Запущена генерация тест-кейсов");
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       set({ status: "failed", error: message });
-      get().showToast(`Не удалось перегенерить: ${message}`, "error");
+      get().showToast(`Не удалось запустить генерацию: ${message}`, "error");
     }
   },
 }));

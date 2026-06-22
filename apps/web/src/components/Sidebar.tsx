@@ -2,11 +2,18 @@ import { useAppStore } from "../store/useAppStore";
 import { DocIcon, InfoIcon, MagicWandIcon } from "../icons";
 import { TextField } from "./TextField";
 
+// Sidebar treats all non-idle/non-finished statuses as "busy", which keeps
+// the source inputs and the primary CTA disabled while the pipeline is in
+// flight. plan_ready is intentionally included: the job is paused waiting
+// for the user to validate the spec via PlanSpecViewer, and re-editing the
+// sources here would have no effect — they'd belong to a brand new job.
 const ACTIVE_STATUSES = new Set([
   "pending",
   "fetching_sources",
   "rendering_figma",
   "calling_llm",
+  "plan_ready",
+  "generating_cases",
   "persisting",
 ]);
 
@@ -83,7 +90,7 @@ export function Sidebar() {
           onClick={() => void generate()}
         >
           <MagicWandIcon size={13} />
-          Сгенерировать тест-кейсы
+          Извлечь спеку из ТЗ
         </button>
       </div>
     </aside>
