@@ -6,6 +6,9 @@ import { TextField } from "./TextField";
 const MODEL_LABELS: Record<LlmModel, string> = {
   "gpt-4o": "GPT-4o",
   "gpt-4.1-mini": "GPT-4.1 mini (рекомендуется)",
+  "mimo-v2.5": "MiMo V2.5 (Xiaomi)",
+  "gemini-2.5-flash": "Gemini 2.5 Flash",
+  "gpt-5.4-nano": "GPT-5.4 nano",
 };
 
 const ACTIVE_STATUSES = new Set([
