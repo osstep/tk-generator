@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { JobStatus, JobSummary, LlmModel, TestCase } from "@tk/shared";
+import type { JobStatus, JobSummary, TestCase } from "@tk/shared";
 import { api } from "../lib/api";
 
 export interface SourcesState {
@@ -21,9 +21,6 @@ interface AppState {
   sources: SourcesState;
   setSource: (key: keyof SourcesState, value: string) => void;
   clearSource: (key: keyof SourcesState) => void;
-
-  model: LlmModel;
-  setModel: (m: LlmModel) => void;
 
   jobId: string | null;
   status: JobStatus | "idle";
@@ -67,9 +64,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({ sources: { ...s.sources, [key]: value } })),
   clearSource: (key) =>
     set((s) => ({ sources: { ...s.sources, [key]: "" } })),
-
-  model: "gpt-4.1-mini",
-  setModel: (m) => set({ model: m }),
 
   jobId: null,
   status: "idle",
@@ -199,7 +193,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }),
 
   async generate(opts) {
-    const { sources, model } = get();
+    const { sources } = get();
     set({
       status: "pending",
       cases: [],
@@ -220,7 +214,6 @@ export const useAppStore = create<AppState>((set, get) => ({
           jiraUrl: sources.jira.trim(),
           confluenceUrl: sources.confluence.trim() || undefined,
           figmaUrl: sources.figma.trim() || undefined,
-          model,
         },
         { mock: useMock },
       );
@@ -260,7 +253,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   async regenerateFromSpec() {
-    const { jobId, model } = get();
+    const { jobId } = get();
     if (!jobId) return;
     set({
       status: "pending",
@@ -271,7 +264,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       view: "current",
     });
     try {
-      const { jobId: newId } = await api.regenerateFromSpec(jobId, { model });
+      const { jobId: newId } = await api.regenerateFromSpec(jobId);
       try {
         const job = await api.getJob(newId);
         set({

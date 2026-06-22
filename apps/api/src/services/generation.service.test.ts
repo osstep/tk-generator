@@ -110,7 +110,6 @@ describe("generateTestCases (v4 orchestrator)", () => {
       jira: { key: "X-1", summary: "s", description: "d" },
       llm,
       prisma,
-      model: "gpt-4.1-mini",
       maxTokens: 8000,
     });
     const schemas = llm.calls.map((c) => c.schemaName);
@@ -136,7 +135,6 @@ describe("generateTestCases (v4 orchestrator)", () => {
       precomputedSpec: SPEC,
       llm,
       prisma,
-      model: "gpt-4.1-mini",
       maxTokens: 8000,
     });
     expect(llm.calls.map((c) => c.schemaName)).not.toContain("RequirementsSpec");
@@ -159,7 +157,6 @@ describe("generateTestCases (v4 orchestrator)", () => {
       jira: { key: "X-1", summary: "s", description: "d" },
       llm,
       prisma,
-      model: "gpt-4.1-mini",
       maxTokens: 8000,
     });
     expect(result).toEqual(FAKE_CASES);
@@ -182,7 +179,6 @@ describe("generateTestCases (v4 orchestrator)", () => {
       jira: { key: "X-1", summary: "s", description: "d" },
       llm,
       prisma,
-      model: "gpt-4.1-mini",
       maxTokens: 8000,
     });
     // Two generators produce one case each → merged list has 2 with
@@ -206,7 +202,6 @@ describe("generateTestCases (v4 orchestrator)", () => {
       jira: { key: "X-1", summary: "s", description: "d" },
       llm,
       prisma,
-      model: "gpt-4.1-mini",
       maxTokens: 8000,
     });
     const final = updates[updates.length - 1]?.data as {
@@ -253,7 +248,6 @@ describe("generateTestCases (v4 orchestrator)", () => {
       jira: { key: "X-1", summary: "s", description: "d" },
       llm,
       prisma,
-      model: "gpt-4.1-mini",
       maxTokens: 8000,
     });
     expect(result).toHaveLength(1);

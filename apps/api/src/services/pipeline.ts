@@ -85,7 +85,6 @@ export async function runPipeline(
         figmaImages,
         llm,
         prisma,
-        model: request.model ?? config.LLM_MODEL,
         maxTokens: config.LLM_MAX_TOKENS,
       });
     }
@@ -125,7 +124,6 @@ async function updateStatus(prisma: PrismaClient, jobId: string, status: string)
 export interface RegenerateFromSpecArgs {
   jiraUrl: string;
   spec: RequirementsSpec;
-  model?: string;
 }
 
 /**
@@ -155,7 +153,6 @@ export async function runRegenerateFromSpec(
       precomputedSpec: args.spec,
       llm,
       prisma,
-      model: args.model ?? config.LLM_MODEL,
       maxTokens: config.LLM_MAX_TOKENS,
     });
 
