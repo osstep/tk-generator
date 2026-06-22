@@ -159,3 +159,12 @@ export function ExportIcon({ size = 13, ...rest }: IconProps) {
     </svg>
   );
 }
+
+export function PlusIcon({ size = 14, ...rest }: IconProps) {
+  return (
+    <svg {...base(size)} {...rest}>
+      <path d="M12 5v14" />
+      <path d="M5 12h14" />
+    </svg>
+  );
+}

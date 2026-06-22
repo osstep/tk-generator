@@ -3,6 +3,7 @@ import { useAppStore } from "../store/useAppStore";
 import { copyToClipboard } from "../lib/clipboard";
 import { api } from "../lib/api";
 import { parseJsonWithLocation } from "../lib/jsonParse";
+import { PlanSpecForm, type PlanSpecData } from "./PlanSpecForm";
 
 type StageUsage = { prompt: number; completion: number; total: number };
 type TokenUsage = {
@@ -73,8 +74,13 @@ export function PlanSpecViewer() {
   const status = useAppStore((s) => s.status);
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
+  // Two edit modes: "form" (the structured editor, default) and "json"
+  // (advanced fallback for power users — still useful for copy-pasting a
+  // whole spec or fixing oddly-shaped fields the form doesn't cover).
+  const [editMode, setEditMode] = useState<"form" | "json">("form");
   const [editJson, setEditJson] = useState("");
   const [editError, setEditError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -101,14 +107,31 @@ export function PlanSpecViewer() {
 
   const startEdit = () => {
     setExpanded(true);
+    setEditMode("form");
     setEditing(true);
   };
   const cancelEdit = () => {
     setEditing(false);
     setEditError(null);
   };
-  const saveEdit = async () => {
+  const persistSpec = async (next: unknown): Promise<void> => {
     if (!jobId) return;
+    setSaving(true);
+    try {
+      await api.updatePlanSpec(jobId, next);
+      await refreshJobMeta();
+      setEditing(false);
+      setEditError(null);
+      showToast("Спецификация сохранена");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setEditError(`Ошибка сохранения: ${msg}`);
+      throw err;
+    } finally {
+      setSaving(false);
+    }
+  };
+  const saveJsonEdit = async () => {
     const result = parseJsonWithLocation(editJson);
     if (!result.ok) {
       setEditError(
@@ -123,13 +146,9 @@ export function PlanSpecViewer() {
       return;
     }
     try {
-      await api.updatePlanSpec(jobId, result.value);
-      await refreshJobMeta();
-      setEditing(false);
-      showToast("Спецификация сохранена");
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setEditError(`Ошибка сохранения: ${msg}`);
+      await persistSpec(result.value);
+    } catch {
+      // persistSpec already set editError; stay in edit mode.
     }
   };
 
@@ -183,29 +202,72 @@ export function PlanSpecViewer() {
 
       {expanded && editing && (
         <div className="plan-spec-body">
-          <p className="plan-spec-edit-hint">
-            Отредактируй JSON-спеку. После сохранения можно перегенерить кейсы из этой спеки — без повторного похода в Figma / Jira.
-          </p>
-          <textarea
-            ref={textareaRef}
-            className="plan-spec-edit-textarea"
-            value={editJson}
-            onChange={(e) => {
-              setEditJson(e.target.value);
-              if (editError) setEditError(null);
-            }}
-            spellCheck={false}
-            rows={20}
-          />
-          {editError && <div className="plan-spec-edit-error">{editError}</div>}
-          <div className="plan-spec-actions">
-            <button type="button" className="btn-accent" onClick={() => void saveEdit()}>
-              Сохранить
+          <div className="spec-edit-modes">
+            <button
+              type="button"
+              className={"spec-edit-mode" + (editMode === "form" ? " is-on" : "")}
+              onClick={() => setEditMode("form")}
+            >
+              Форма
             </button>
-            <button type="button" className="btn-ghost" onClick={cancelEdit}>
-              Отмена
+            <button
+              type="button"
+              className={"spec-edit-mode" + (editMode === "json" ? " is-on" : "")}
+              onClick={() => setEditMode("json")}
+            >
+              JSON
             </button>
+            <span className="spec-edit-hint">
+              {editMode === "form"
+                ? "Структурированный редактор — добавляй/удаляй пункты прямо в форме."
+                : "Сырой JSON — полезно для копи-паста или массовой правки."}
+            </span>
           </div>
+
+          {editMode === "form" && planSpec && (
+            <PlanSpecForm
+              initial={planSpec as PlanSpecData}
+              saving={saving}
+              onCancel={cancelEdit}
+              onSave={async (next) => {
+                try {
+                  await persistSpec(next);
+                } catch {
+                  /* persistSpec keeps the editor open on failure */
+                }
+              }}
+            />
+          )}
+
+          {editMode === "json" && (
+            <>
+              <textarea
+                ref={textareaRef}
+                className="plan-spec-edit-textarea"
+                value={editJson}
+                onChange={(e) => {
+                  setEditJson(e.target.value);
+                  if (editError) setEditError(null);
+                }}
+                spellCheck={false}
+                rows={20}
+              />
+              {editError && <div className="plan-spec-edit-error">{editError}</div>}
+              <div className="plan-spec-actions">
+                <button
+                  type="button"
+                  className="btn-accent"
+                  disabled={saving}
+                  onClick={() => void saveJsonEdit()}
+                >
+                  {saving ? "Сохранение..." : "Сохранить"}
+                </button>
+                <button type="button" className="btn-ghost" onClick={cancelEdit} disabled={saving}>
+                  Отмена
+                </button>
+              </div>
+            </>
+          )}
         </div>
       )}
 
