@@ -43,6 +43,12 @@ export interface BusinessSlice extends Base {
   rules: RequirementsSpec["rules"];
   prohibitions: RequirementsSpec["prohibitions"];
   state_transitions: RequirementsSpec["state_transitions"];
+  /**
+   * Все UI-состояния фичи (Editing / Scheduled / Sent и т.п.). Business
+   * генератор должен написать кейс на каждое состояние, особенно на
+   * терминальные и попадающие туда по time-based триггеру.
+   */
+  ui_states: RequirementsSpec["ui_states"];
 }
 
 export interface NegativeSlice extends Base {
@@ -95,6 +101,7 @@ export function routeSpec(spec: RequirementsSpec): SpecSlices {
       rules: businessRules,
       prohibitions: spec.prohibitions,
       state_transitions: spec.state_transitions,
+      ui_states: spec.ui_states,
     },
     negative: {
       ...base,
@@ -119,7 +126,10 @@ export const sliceHasWork = {
   access: (s: AccessSlice) => s.entry_points.length > 0,
   boundary: (s: BoundarySlice) => s.rules.length > 0,
   business: (s: BusinessSlice) =>
-    s.rules.length > 0 || s.state_transitions.length > 0 || s.prohibitions.length > 0,
+    s.rules.length > 0 ||
+    s.state_transitions.length > 0 ||
+    s.prohibitions.length > 0 ||
+    s.ui_states.length > 0,
   negative: (s: NegativeSlice) => s.negative_scenarios.length > 0,
   validation: (s: ValidationSlice) => s.rules.length > 0,
 };

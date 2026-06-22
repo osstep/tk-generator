@@ -92,6 +92,57 @@ export const RequirementsSpecSchema = z.object({
       z.object({
         trigger: FlexibleString.default(""),
         result: FlexibleString.default(""),
+        /**
+         * Ссылки на ui_states[].name. Опциональны, но если заполнены —
+         * генератор может явно показать пользователю, какой переход
+         * проверяется.
+         */
+        from_state: FlexibleString.default(""),
+        to_state: FlexibleString.default(""),
+        /**
+         * true, если переход происходит без действия пользователя
+         * (по таймеру, по наступлению даты, по событию системы).
+         * В этом случае генератор обязан добавить шаг симуляции
+         * (перевод времени, мокаp бэкенда, ожидание и т.п.).
+         */
+        time_based: z.preprocess((v) => v === true || v === "true", z.boolean()).default(false),
+      }),
+    )
+    .default([]),
+  /**
+   * Явно перечисленные UI-состояния фичи. Plan извлекает их из макетов
+   * Figma (каждый distinct экран = одно состояние) и из критериев
+   * приёмки. Цель — чтобы business-генератор написал отдельный кейс
+   * на каждое состояние, включая КОНЕЧНЫЕ (terminal) и те, в которые
+   * попадают по таймеру / событию системы, а не по действию пользователя.
+   *
+   * Пример для «Письмо в будущее»:
+   *   - Editing      — форма редактируется, can_submit
+   *   - Scheduled    — письмо запланировано, доступна «Отменить»
+   *   - Sent         — терминальное: время отправки прошло, кнопок нет
+   */
+  ui_states: z
+    .array(
+      z.object({
+        name: FlexibleString.default(""),
+        description: FlexibleString.default(""),
+        /** Список лейблов кнопок/ссылок, доступных в этом состоянии. */
+        available_actions: FlexibleStringArray.default([]),
+        /** Видимые в этом состоянии лейблы, заголовки, бейджи, статусы. */
+        visible_elements: FlexibleStringArray.default([]),
+        /**
+         * Как пользователь сюда попадает: «entry» (точка входа),
+         * «после действия X» (трансляция через state_transitions),
+         * «по наступлении даты отправки» (time-based, без действия).
+         */
+        entered_by: FlexibleString.default(""),
+        /**
+         * true, если из этого состояния нельзя выйти действием
+         * пользователя (терминальное). Письмо отправлено и время прошло —
+         * терминал. Состояние «запланировано» НЕ терминальное (есть
+         * «Отменить»).
+         */
+        is_terminal: z.preprocess((v) => v === true || v === "true", z.boolean()).default(false),
       }),
     )
     .default([]),

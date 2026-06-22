@@ -22,6 +22,7 @@ const SPEC: RequirementsSpec = {
   ],
   prohibitions: [],
   state_transitions: [],
+  ui_states: [],
   negative_scenarios: [],
   risk_areas: [],
   open_questions: [],
