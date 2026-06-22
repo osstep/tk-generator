@@ -3,7 +3,6 @@ import { z } from "zod";
 import { TestCaseListSchema, type TestCase } from "@tk/shared";
 import type { LLMClient, LLMTokenUsage } from "../llm/LLMClient.js";
 import { buildPlanPrompt } from "../llm/prompts/v3/plan.js";
-import { buildGeneratePrompt } from "../llm/prompts/v3/generate.js";
 import { buildCritiquePrompt } from "../llm/prompts/v3/critique.js";
 import {
   buildCritiqueFindPrompt,
@@ -16,9 +15,18 @@ import {
   type JiraInput,
   type RequirementsSpec,
 } from "../llm/prompts/v3/types.js";
+import { routeSpec, sliceHasWork } from "../llm/prompts/v4/router.js";
+import { buildAccessPrompt } from "../llm/prompts/v4/gen-access.js";
+import { buildBoundaryPrompt } from "../llm/prompts/v4/gen-boundary.js";
+import { buildBusinessPrompt } from "../llm/prompts/v4/gen-business.js";
+import { buildNegativePrompt } from "../llm/prompts/v4/gen-negative.js";
+import { buildValidationPrompt } from "../llm/prompts/v4/gen-validation.js";
+import { mergeCases } from "../llm/prompts/v4/merge.js";
 import { publish } from "./jobRegistry.js";
 
 const TestCaseEnvelopeSchema = z.object({ test_cases: TestCaseListSchema });
+
+type GeneratorKey = "access" | "boundary" | "business" | "negative" | "validation";
 
 export interface GenerateTestCasesArgs {
   jobId: string;
@@ -44,7 +52,8 @@ export interface GenerateTestCasesArgs {
 type StageUsage = { prompt: number; completion: number; total: number };
 type TokenUsageRecord = {
   plan?: StageUsage;
-  generate?: StageUsage;
+  /** Per-generator usage (access/boundary/business/negative/validation). */
+  generate?: Partial<Record<GeneratorKey, StageUsage>> & { total?: StageUsage };
   critique?: StageUsage;
   total: StageUsage;
 };
@@ -129,23 +138,159 @@ export async function generateTestCases(args: GenerateTestCasesArgs): Promise<Te
     publish(jobId, { type: "log", message: `Plan spec persist skipped: ${msg}` });
   }
 
-  // Stage 2 — Generate
-  const generateMessages = buildGeneratePrompt({ jiraKey: jira.key, spec });
-  const generated = await llm.generateStructured({
-    schema: TestCaseEnvelopeSchema,
-    schemaName: "TestCaseEnvelope",
-    messages: generateMessages,
-    model,
-    maxTokens,
-    temperature: 0.4,
-    onUsage: (u) => {
-      usage.generate = addStage(emptyStage(), u);
-      usage.total = addStage(usage.total, u);
-    },
-  });
+  // Stage 2 — Generate (specialised, parallel fan-out)
+  //
+  // Route the spec into per-category slices, then run one generator per slice
+  // in parallel. Each generator stays narrowly focused on its testing
+  // technique (boundary / business / negative / access / validation),
+  // producing higher-quality coverage than a single monolithic prompt.
+  // After fan-out, mergeCases() renumbers IDs sequentially across all slices.
+  const slices = routeSpec(spec);
+  usage.generate = {};
+  const generatePerSlice: Partial<Record<GeneratorKey, StageUsage>> = {};
+
+  const fanOut: Array<{ key: GeneratorKey; run: () => Promise<TestCase[]> }> = [];
+
+  if (sliceHasWork.access(slices.access)) {
+    fanOut.push({
+      key: "access",
+      run: () =>
+        llm
+          .generateStructured({
+            schema: TestCaseEnvelopeSchema,
+            schemaName: "TestCaseEnvelope.Access",
+            messages: buildAccessPrompt({ jiraKey: jira.key, slice: slices.access }),
+            model,
+            maxTokens: Math.min(maxTokens, 3000),
+            temperature: 0.4,
+            onUsage: (u) => {
+              generatePerSlice.access = addStage(emptyStage(), u);
+              usage.total = addStage(usage.total, u);
+            },
+          })
+          .then((r) => r.test_cases),
+    });
+  }
+  if (sliceHasWork.boundary(slices.boundary)) {
+    fanOut.push({
+      key: "boundary",
+      run: () =>
+        llm
+          .generateStructured({
+            schema: TestCaseEnvelopeSchema,
+            schemaName: "TestCaseEnvelope.Boundary",
+            messages: buildBoundaryPrompt({ jiraKey: jira.key, slice: slices.boundary }),
+            model,
+            maxTokens,
+            temperature: 0.3,
+            onUsage: (u) => {
+              generatePerSlice.boundary = addStage(emptyStage(), u);
+              usage.total = addStage(usage.total, u);
+            },
+          })
+          .then((r) => r.test_cases),
+    });
+  }
+  if (sliceHasWork.business(slices.business)) {
+    fanOut.push({
+      key: "business",
+      run: () =>
+        llm
+          .generateStructured({
+            schema: TestCaseEnvelopeSchema,
+            schemaName: "TestCaseEnvelope.Business",
+            messages: buildBusinessPrompt({ jiraKey: jira.key, slice: slices.business }),
+            model,
+            maxTokens,
+            temperature: 0.4,
+            onUsage: (u) => {
+              generatePerSlice.business = addStage(emptyStage(), u);
+              usage.total = addStage(usage.total, u);
+            },
+          })
+          .then((r) => r.test_cases),
+    });
+  }
+  if (sliceHasWork.negative(slices.negative)) {
+    fanOut.push({
+      key: "negative",
+      run: () =>
+        llm
+          .generateStructured({
+            schema: TestCaseEnvelopeSchema,
+            schemaName: "TestCaseEnvelope.Negative",
+            messages: buildNegativePrompt({ jiraKey: jira.key, slice: slices.negative }),
+            model,
+            maxTokens: Math.min(maxTokens, 3500),
+            temperature: 0.4,
+            onUsage: (u) => {
+              generatePerSlice.negative = addStage(emptyStage(), u);
+              usage.total = addStage(usage.total, u);
+            },
+          })
+          .then((r) => r.test_cases),
+    });
+  }
+  if (sliceHasWork.validation(slices.validation)) {
+    fanOut.push({
+      key: "validation",
+      run: () =>
+        llm
+          .generateStructured({
+            schema: TestCaseEnvelopeSchema,
+            schemaName: "TestCaseEnvelope.Validation",
+            messages: buildValidationPrompt({
+              jiraKey: jira.key,
+              slice: slices.validation,
+            }),
+            model,
+            maxTokens: Math.min(maxTokens, 2500),
+            temperature: 0.3,
+            onUsage: (u) => {
+              generatePerSlice.validation = addStage(emptyStage(), u);
+              usage.total = addStage(usage.total, u);
+            },
+          })
+          .then((r) => r.test_cases),
+    });
+  }
+
+  // Run all generators concurrently. If one fails, the rest still contribute
+  // — we surface the failure as a log event but don't blow up the whole job.
+  const settled = await Promise.allSettled(fanOut.map((f) => f.run()));
+  const groups: Array<{ source: string; cases: TestCase[] }> = [];
+  for (let i = 0; i < settled.length; i++) {
+    const entry = fanOut[i];
+    const res = settled[i];
+    if (!entry || !res) continue;
+    const key = entry.key;
+    if (res.status === "fulfilled") {
+      groups.push({ source: key, cases: res.value });
+      publish(jobId, {
+        type: "log",
+        message: `Generate.${key}: ${res.value.length} кейсов${generatePerSlice[key] ? `, tokens=${generatePerSlice[key]?.total}` : ""}`,
+      });
+    } else {
+      const msg = res.reason instanceof Error ? res.reason.message : String(res.reason);
+      publish(jobId, {
+        type: "log",
+        message: `Generate.${key} failed: ${msg}`,
+      });
+    }
+  }
+
+  const generated = { test_cases: mergeCases(jira.key, groups) };
+
+  // Aggregate per-slice usage into the parent record.
+  const generateTotal = Object.values(generatePerSlice).reduce(
+    (acc, u) => (u ? addStage(acc, { promptTokens: u.prompt, completionTokens: u.completion, totalTokens: u.total }) : acc),
+    emptyStage(),
+  );
+  usage.generate = { ...generatePerSlice, total: generateTotal };
+
   publish(jobId, {
     type: "log",
-    message: `Generate: ${generated.test_cases.length} кейсов${usage.generate ? `, tokens=${usage.generate.total}` : ""}`,
+    message: `Generate: ${generated.test_cases.length} кейсов всего (${groups.map((g) => `${g.source}=${g.cases.length}`).join(", ")}), tokens=${generateTotal.total}`,
   });
   await persistUsage();
 
