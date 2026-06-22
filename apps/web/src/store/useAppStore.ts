@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { JobStatus, JobSummary, LlmModel, TestCase } from "@tk/shared";
+import type { JobStatus, JobSummary, TestCase } from "@tk/shared";
 import { api } from "../lib/api";
 
 export interface SourcesState {
@@ -21,9 +21,6 @@ interface AppState {
   sources: SourcesState;
   setSource: (key: keyof SourcesState, value: string) => void;
   clearSource: (key: keyof SourcesState) => void;
-
-  model: LlmModel;
-  setModel: (m: LlmModel) => void;
 
   jobId: string | null;
   status: JobStatus | "idle";
@@ -54,6 +51,12 @@ interface AppState {
 
   reset: () => void;
   generate: (opts?: { mock?: boolean }) => Promise<void>;
+  attachToJob: (jobId: string) => void;
+  /**
+   * Phase 2 — kick off case generation against the current job's saved spec.
+   * Re-used after the user edits the spec from the plan_ready state.
+   */
+  generateCases: () => Promise<void>;
 }
 
 let toastSeq = 0;
@@ -65,9 +68,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({ sources: { ...s.sources, [key]: value } })),
   clearSource: (key) =>
     set((s) => ({ sources: { ...s.sources, [key]: "" } })),
-
-  model: "gpt-4.1-mini",
-  setModel: (m) => set({ model: m }),
 
   jobId: null,
   status: "idle",
@@ -197,7 +197,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }),
 
   async generate(opts) {
-    const { sources, model } = get();
+    const { sources } = get();
     set({
       status: "pending",
       cases: [],
@@ -218,40 +218,63 @@ export const useAppStore = create<AppState>((set, get) => ({
           jiraUrl: sources.jira.trim(),
           confluenceUrl: sources.confluence.trim() || undefined,
           figmaUrl: sources.figma.trim() || undefined,
-          model,
         },
         { mock: useMock },
       );
       set({ jobId: res.jobId });
-
-      api.subscribeJobEvents(res.jobId, (event) => {
-        if (event.type === "status") {
-          set({ status: event.status });
-        } else if (event.type === "log") {
-          set((s) => ({ logs: [...s.logs, event.message] }));
-          // Refetch planSpec / tokenUsage on stage-completion log messages.
-          if (
-            event.message.startsWith("Plan:") ||
-            event.message.startsWith("Generate:") ||
-            event.message.startsWith("Critique:") ||
-            event.message.startsWith("Tokens total:")
-          ) {
-            void get().refreshJobMeta();
-          }
-        } else if (event.type === "done") {
-          set({ status: "done", cases: event.testCases });
-          void get().refreshJobMeta();
-          get().showToast(`Сгенерировано тест-кейсов: ${event.testCases.length}`);
-        } else if (event.type === "error") {
-          set({ status: "failed", error: event.message });
-          get().showToast("Ошибка генерации", "error");
-        }
-      });
+      get().attachToJob(res.jobId);
     } catch (err) {
       set({
         status: "failed",
         error: err instanceof Error ? err.message : String(err),
       });
+    }
+  },
+
+  attachToJob(jobId) {
+    api.subscribeJobEvents(jobId, (event) => {
+      if (event.type === "status") {
+        set({ status: event.status });
+      } else if (event.type === "log") {
+        set((s) => ({ logs: [...s.logs, event.message] }));
+        if (
+          event.message.startsWith("Plan:") ||
+          event.message.startsWith("Generate:") ||
+          event.message.startsWith("Critique:") ||
+          event.message.startsWith("Tokens total:")
+        ) {
+          void get().refreshJobMeta();
+        }
+      } else if (event.type === "done") {
+        set({ status: "done", cases: event.testCases });
+        void get().refreshJobMeta();
+        get().showToast(`Сгенерировано тест-кейсов: ${event.testCases.length}`);
+      } else if (event.type === "error") {
+        set({ status: "failed", error: event.message });
+        get().showToast("Ошибка генерации", "error");
+      }
+    });
+  },
+
+  async generateCases() {
+    const { jobId } = get();
+    if (!jobId) return;
+    set({
+      status: "generating_cases",
+      cases: [],
+      error: null,
+      logs: [],
+      editMode: false,
+      view: "current",
+    });
+    try {
+      await api.generateCases(jobId);
+      get().attachToJob(jobId);
+      get().showToast("Запущена генерация тест-кейсов");
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      set({ status: "failed", error: message });
+      get().showToast(`Не удалось запустить генерацию: ${message}`, "error");
     }
   },
 }));

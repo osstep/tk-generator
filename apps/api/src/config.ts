@@ -18,8 +18,13 @@ const ConfigSchema = z.object({
 
   AITUNNEL_KEY: z.string().min(1),
   AITUNNEL_BASE_URL: z.string().url().default("https://api.aitunnel.ru/v1/"),
-  LLM_MODEL: z.string().default("gpt-4o"),
-  LLM_MAX_TOKENS: z.coerce.number().int().positive().default(8000),
+  // The pipeline hardcodes the model pair in generation.service.ts
+  // (PLAN_MODEL=gpt-5.4-mini, WORK_MODEL=gpt-5.4-nano), so LLM_MODEL is no
+  // longer a config knob. Default LLM_MAX_TOKENS is 16000 because both models
+  // are reasoning models — their hidden chain-of-thought tokens count against
+  // the per-call budget, and 8000 is not enough.
+  LLM_MODEL: z.string().optional(),
+  LLM_MAX_TOKENS: z.coerce.number().int().positive().default(16000),
 
   JIRA_BASE_URL: z.string().url().optional(),
   JIRA_EMAIL: z.string().optional(),

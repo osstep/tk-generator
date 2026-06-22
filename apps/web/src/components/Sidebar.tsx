@@ -1,26 +1,25 @@
-import { LLM_MODELS, type LlmModel } from "@tk/shared";
 import { useAppStore } from "../store/useAppStore";
 import { DocIcon, InfoIcon, MagicWandIcon } from "../icons";
 import { TextField } from "./TextField";
 
-const MODEL_LABELS: Record<LlmModel, string> = {
-  "gpt-4o": "GPT-4o",
-  "gpt-4.1-mini": "GPT-4.1 mini (рекомендуется)",
-};
-
+// Sidebar treats all non-idle/non-finished statuses as "busy", which keeps
+// the source inputs and the primary CTA disabled while the pipeline is in
+// flight. plan_ready is intentionally included: the job is paused waiting
+// for the user to validate the spec via PlanSpecViewer, and re-editing the
+// sources here would have no effect — they'd belong to a brand new job.
 const ACTIVE_STATUSES = new Set([
   "pending",
   "fetching_sources",
   "rendering_figma",
   "calling_llm",
+  "plan_ready",
+  "generating_cases",
   "persisting",
 ]);
 
 export function Sidebar() {
   const sources = useAppStore((s) => s.sources);
   const setSource = useAppStore((s) => s.setSource);
-  const model = useAppStore((s) => s.model);
-  const setModel = useAppStore((s) => s.setModel);
   const status = useAppStore((s) => s.status);
   const editMode = useAppStore((s) => s.editMode);
   const generate = useAppStore((s) => s.generate);
@@ -64,27 +63,6 @@ export function Sidebar() {
           onChange={(v) => setSource("figma", v)}
         />
 
-        <div className="field">
-          <label className="field-label" htmlFor="model-select">
-            Модель LLM
-          </label>
-          <div className="input-wrap">
-            <select
-              id="model-select"
-              className="model-select"
-              value={model}
-              disabled={inputsDisabled}
-              onChange={(e) => setModel(e.target.value as LlmModel)}
-            >
-              {LLM_MODELS.map((m) => (
-                <option key={m} value={m}>
-                  {MODEL_LABELS[m]}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
         <div className="area-hint">
           <InfoIcon size={14} />
           <div className="area-hint-text">
@@ -112,7 +90,7 @@ export function Sidebar() {
           onClick={() => void generate()}
         >
           <MagicWandIcon size={13} />
-          Сгенерировать тест-кейсы
+          Извлечь спеку из ТЗ
         </button>
       </div>
     </aside>
