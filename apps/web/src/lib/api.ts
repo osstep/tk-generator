@@ -81,16 +81,24 @@ export const api = {
   subscribeJobEvents(jobId: string, onEvent: (e: ProgressEvent) => void): () => void {
     const src = new EventSource(`/api/jobs/${jobId}/events`);
     src.onmessage = (msg) => {
+      let data: ProgressEvent;
       try {
-        const data = JSON.parse(msg.data) as ProgressEvent;
-        onEvent(data);
+        data = JSON.parse(msg.data) as ProgressEvent;
       } catch {
-        // ignore malformed event
+        return;
+      }
+      onEvent(data);
+      // Terminal events — close ourselves so EventSource doesn't auto-reconnect
+      // to a server channel that's about to be GC'd.
+      if (data.type === "done" || data.type === "error") {
+        src.close();
       }
     };
-    src.onerror = () => {
-      src.close();
-    };
+    // Do NOT close on every error. EventSource fires onerror for any transient
+    // blip (proxy hiccup, etc.) and auto-reconnects by default; closing here
+    // would kill the connection during the long Plan stage and the client would
+    // miss the `plan_ready` status update — symptom: infinite loader, fixed
+    // only by reloading the page. We close explicitly above on done/error.
     return () => src.close();
   },
 };
