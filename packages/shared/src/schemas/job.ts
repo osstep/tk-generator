@@ -5,6 +5,9 @@ export const JobStatusSchema = z.enum([
   "pending",
   "fetching_sources",
   "rendering_figma",
+  // Fetching the MR diff and building the deterministic change-map + code
+  // digest. Only entered when a mrUrl was supplied.
+  "analyzing_code",
   "calling_llm",
   // Plan-stage finished and spec persisted; pipeline is paused waiting for the
   // user to review the spec and trigger case generation explicitly.
@@ -24,6 +27,7 @@ export const JobSchema = z.object({
   jiraUrl: z.string().url(),
   confluenceUrl: z.string().url().nullable().optional(),
   figmaUrl: z.string().url().nullable().optional(),
+  mrUrl: z.string().url().nullable().optional(),
   testCases: TestCaseListSchema.default([]),
   planSpec: z.unknown().nullable().optional(),
   tokenUsage: z.unknown().nullable().optional(),
@@ -40,6 +44,7 @@ export const JobSummarySchema = z.object({
   jiraKey: z.string().nullable(),
   confluenceUrl: z.string().url().nullable().optional(),
   figmaUrl: z.string().url().nullable().optional(),
+  mrUrl: z.string().url().nullable().optional(),
   caseCount: z.number().int().nonnegative(),
   error: z.string().nullable().optional(),
   createdAt: z.string(),
