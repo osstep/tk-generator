@@ -5,13 +5,20 @@ import type { LLMClient } from "../llm/LLMClient.js";
 import { fetchJiraIssue, parseJiraKey, type JiraIssue } from "./jira.service.js";
 import { fetchConfluencePage } from "./confluence.service.js";
 import { fetchFigmaFrames, type FigmaFrame } from "./figma.service.js";
+import { parseMrUrl, fetchMr, fetchFileAtRef } from "./gitlab.service.js";
+import { buildChangeMap } from "./changeMap.service.js";
 import { publish } from "./jobRegistry.js";
 import { MOCK_TEST_CASES } from "./mockCases.js";
-import { runPlanStage, runDownstreamStages } from "./generation.service.js";
+import {
+  runPlanStage,
+  runDownstreamStages,
+  runCodeDigestStage,
+} from "./generation.service.js";
 import {
   RequirementsSpecSchema,
   type RequirementsSpec,
 } from "../llm/prompts/v3/types.js";
+import type { ImplementationDigest } from "../llm/prompts/v4/code-digest.js";
 
 export interface PipelineDeps {
   prisma: PrismaClient;
@@ -42,6 +49,7 @@ export async function runPlanOnly(
     let jira: JiraIssue;
     let confluenceMarkdown: string | undefined;
     let figmaImages: FigmaFrame[] = [];
+    let implementationDigest: ImplementationDigest | undefined;
 
     if (useMocks) {
       jira = {
@@ -88,6 +96,47 @@ export async function runPlanOnly(
           });
         }
       }
+
+      if (request.mrUrl) {
+        await updateStatus(prisma, jobId, "analyzing_code");
+        publish(jobId, { type: "status", status: "analyzing_code" });
+        try {
+          const { projectPath } = parseMrUrl(request.mrUrl);
+          const mr = await fetchMr(request.mrUrl, { config });
+          const changeMap = await buildChangeMap({
+            meta: mr,
+            files: mr.files,
+            maxDiffChars: config.GITLAB_MAX_DIFF_CHARS,
+            getFileSource: (p, ref) => fetchFileAtRef(projectPath, p, ref, { config }),
+          });
+          publish(jobId, {
+            type: "log",
+            message: `Code: ${changeMap.stats.productFiles}/${changeMap.stats.totalFiles} продуктовых файлов${changeMap.truncated ? " (усечено по лимиту)" : ""}`,
+          });
+          const { digest } = await runCodeDigestStage({
+            jobId,
+            jira,
+            changeMap,
+            llm,
+            prisma,
+            maxTokens: config.LLM_MAX_TOKENS,
+          });
+          implementationDigest = digest;
+          // Debug snapshot of the deterministic map + digest. Not surfaced in
+          // the UI; folded into the spec via the Plan prompt.
+          await prisma.job
+            .update({
+              where: { id: jobId },
+              data: { mrDigest: { changeMap, digest } as unknown as object },
+            })
+            .catch(() => {});
+        } catch (err) {
+          publish(jobId, {
+            type: "log",
+            message: `MR пропущен: ${describeError(err)}`,
+          });
+        }
+      }
     }
 
     if (useMocks) {
@@ -110,6 +159,7 @@ export async function runPlanOnly(
       jira,
       confluenceMarkdown,
       figmaImages,
+      implementationDigest,
       llm,
       prisma,
       maxTokens: config.LLM_MAX_TOKENS,

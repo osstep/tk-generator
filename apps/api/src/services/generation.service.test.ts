@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import type { PrismaClient } from "@prisma/client";
 import type { LLMClient, GenerateStructuredOptions } from "../llm/LLMClient.js";
-import { generateTestCases } from "./generation.service.js";
+import { generateTestCases, runCodeDigestStage } from "./generation.service.js";
 import type { RequirementsSpec } from "../llm/prompts/v3/types.js";
+import type { ChangeMap } from "./changeMap.service.js";
 import { createJobChannel } from "./jobRegistry.js";
 
 const SPEC: RequirementsSpec = {
@@ -295,5 +296,77 @@ describe("generateTestCases (v4 orchestrator)", () => {
     });
     expect(result).toHaveLength(1);
     expect(result[0]?.title).toBe("boundary case");
+  });
+});
+
+const CHANGE_MAP: ChangeMap = {
+  mr: { title: "Add email validation", description: "adds max length + required" },
+  files: [
+    {
+      path: "src/form.ts",
+      changeType: "modified",
+      language: "typescript",
+      symbols: [],
+      hunks: [],
+    },
+  ],
+  stats: { totalFiles: 1, productFiles: 1, droppedFiles: 0 },
+  truncated: false,
+};
+
+const FAKE_DIGEST = {
+  changed_areas: ["email subscription form"],
+  new_or_changed_fields: [
+    {
+      name: "email",
+      location: "src/form.ts",
+      validation: "email format, max 254 chars",
+      required: true,
+    },
+  ],
+  validation_rules: ["email must match RFC 5322"],
+  error_handling: [{ trigger: "network 5xx on submit", behavior: "inline error, data kept" }],
+  state_or_flow_changes: [],
+  api_changes: [{ method: "POST", path: "/api/subscribe", notes: "" }],
+  risk_flags: ["network"],
+  divergences_from_requirements: [],
+  notes: [],
+};
+
+describe("runCodeDigestStage (MR analysis)", () => {
+  beforeEach(() => {
+    createJobChannel("job-1");
+  });
+
+  it("calls the LLM once with the ImplementationDigest schema and returns digest + usage", async () => {
+    const llm = makeLlm({ ImplementationDigest: [FAKE_DIGEST] });
+    const { prisma } = makePrisma();
+    const { digest, usage } = await runCodeDigestStage({
+      jobId: "job-1",
+      jira: { key: "X-1", summary: "s", description: "d" },
+      changeMap: CHANGE_MAP,
+      llm,
+      prisma,
+      maxTokens: 8000,
+    });
+    expect(llm.calls.map((c) => c.schemaName)).toEqual(["ImplementationDigest"]);
+    expect(digest.new_or_changed_fields[0]?.name).toBe("email");
+    // usage folded into both the dedicated bucket and the running total.
+    expect(usage.code_digest?.total).toBe(15);
+    expect(usage.total.total).toBe(15);
+  });
+
+  it("does NOT persist tokenUsage — the pipeline owns Plan-usage persistence", async () => {
+    const llm = makeLlm({ ImplementationDigest: [FAKE_DIGEST] });
+    const { prisma, updates } = makePrisma();
+    await runCodeDigestStage({
+      jobId: "job-1",
+      jira: { key: "X-1", summary: "s", description: "d" },
+      changeMap: CHANGE_MAP,
+      llm,
+      prisma,
+      maxTokens: 8000,
+    });
+    expect(updates).toHaveLength(0);
   });
 });

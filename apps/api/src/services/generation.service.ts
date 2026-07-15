@@ -15,6 +15,12 @@ import {
   type JiraInput,
   type RequirementsSpec,
 } from "../llm/prompts/v3/types.js";
+import {
+  ImplementationDigestSchema,
+  buildCodeDigestPrompt,
+  type ImplementationDigest,
+} from "../llm/prompts/v4/code-digest.js";
+import type { ChangeMap } from "./changeMap.service.js";
 import { routeSpec, sliceHasWork } from "../llm/prompts/v4/router.js";
 import { buildAccessPrompt } from "../llm/prompts/v4/gen-access.js";
 import { buildBoundaryPrompt } from "../llm/prompts/v4/gen-boundary.js";
@@ -81,6 +87,17 @@ export interface RunPlanStageArgs {
   jira: JiraInput;
   confluenceMarkdown?: string;
   figmaImages?: FigmaImage[];
+  /** Implementation facts extracted from an MR diff (runCodeDigestStage). */
+  implementationDigest?: ImplementationDigest;
+  llm: LLMClient;
+  prisma: PrismaClient;
+  maxTokens: number;
+}
+
+export interface RunCodeDigestStageArgs {
+  jobId: string;
+  jira: JiraInput;
+  changeMap: ChangeMap;
   llm: LLMClient;
   prisma: PrismaClient;
   maxTokens: number;
@@ -106,6 +123,8 @@ export interface RunDownstreamStagesArgs {
 type StageUsage = { prompt: number; completion: number; total: number };
 type TokenUsageRecord = {
   plan?: StageUsage;
+  /** Code-digest stage (MR analysis). Only present when a mrUrl was supplied. */
+  code_digest?: StageUsage;
   /** Per-generator usage (access/boundary/business/negative/validation). */
   generate?: Partial<Record<GeneratorKey, StageUsage>> & { total?: StageUsage };
   dedup?: StageUsage;
@@ -130,6 +149,7 @@ function mergeUsageRecord(persisted: unknown): TokenUsageRecord {
   if (!persisted || typeof persisted !== "object") return fresh;
   const p = persisted as Partial<TokenUsageRecord>;
   if (p.plan) fresh.plan = { ...p.plan };
+  if (p.code_digest) fresh.code_digest = { ...p.code_digest };
   if (p.generate) fresh.generate = { ...p.generate };
   if (p.dedup) fresh.dedup = { ...p.dedup };
   if (p.critique) fresh.critique = { ...p.critique };
@@ -154,6 +174,50 @@ async function persistUsageRecord(
 }
 
 /**
+ * Pre-Plan stage (optional) — distill a deterministic ChangeMap (built from a
+ * GitLab MR diff) into an ImplementationDigest: test-relevant facts about what
+ * the code actually does (fields + validations, error handling, state/flow
+ * changes, API changes, risk flags, divergences from the ticket).
+ *
+ * Runs on WORK_MODEL (the digest is mechanical extraction, not macro
+ * analysis). Does NOT persist tokenUsage — the caller (pipeline) owns
+ * persistence so the subsequent Plan-stage usage isn't clobbered; we only
+ * return the usage so the caller can fold it in if it wants.
+ */
+export async function runCodeDigestStage(args: RunCodeDigestStageArgs): Promise<{
+  digest: ImplementationDigest;
+  usage: TokenUsageRecord;
+}> {
+  const { jobId, jira, changeMap, llm, maxTokens } = args;
+  const isWorkReasoning = capabilitiesFor(WORK_MODEL).reasoning === true;
+  const usage: TokenUsageRecord = { total: emptyStage() };
+
+  const digest = await llm.generateStructured({
+    schema: ImplementationDigestSchema,
+    schemaName: "ImplementationDigest",
+    messages: buildCodeDigestPrompt({
+      jiraKey: jira.key,
+      jiraSummary: jira.summary,
+      changeMap,
+    }),
+    model: WORK_MODEL,
+    maxTokens: stageBudget(maxTokens, 3000, isWorkReasoning),
+    temperature: 0.2,
+    onUsage: (u) => {
+      usage.code_digest = addStage(usage.code_digest ?? emptyStage(), u);
+      usage.total = addStage(usage.total, u);
+    },
+  });
+
+  publish(jobId, {
+    type: "log",
+    message: `Code digest: areas=${digest.changed_areas.length}, fields=${digest.new_or_changed_fields.length}, validations=${digest.validation_rules.length}, errors=${digest.error_handling.length}, api=${digest.api_changes.length}, risks=[${digest.risk_flags.join(",")}], divergences=${digest.divergences_from_requirements.length}`,
+  });
+
+  return { digest, usage };
+}
+
+/**
  * Stage 1 only — extract a RequirementsSpec from Jira / Confluence / Figma
  * sources. Used by the two-phase pipeline: the API now stops here, persists
  * the spec, and waits for the user to review/edit it before kicking off
@@ -166,13 +230,19 @@ export async function runPlanStage(args: RunPlanStageArgs): Promise<{
   spec: RequirementsSpec;
   usage: TokenUsageRecord;
 }> {
-  const { jobId, jira, confluenceMarkdown, figmaImages, llm, prisma, maxTokens } = args;
+  const { jobId, jira, confluenceMarkdown, figmaImages, implementationDigest, llm, prisma, maxTokens } =
+    args;
   const isPlanReasoning = capabilitiesFor(PLAN_MODEL).reasoning === true;
   const usage: TokenUsageRecord = { total: emptyStage() };
   let spec: RequirementsSpec;
 
   {
-    const planMessages = buildPlanPrompt({ jira, confluenceMarkdown, figmaImages });
+    const planMessages = buildPlanPrompt({
+      jira,
+      confluenceMarkdown,
+      figmaImages,
+      implementationDigest,
+    });
     const callPlan = (extraInstruction?: string) =>
       llm.generateStructured({
         schema: RequirementsSpecSchema,
