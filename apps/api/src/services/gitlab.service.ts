@@ -125,9 +125,14 @@ export async function fetchMrDiffs(url: string, deps: GitlabDeps): Promise<MrDif
   let page = 1;
   // Hard cap on page count to protect against a misbehaving x-next-page loop.
   const MAX_PAGES = 100;
+  // Conservative page size: some GitLab instances return 500 on the /diffs
+  // endpoint for large `per_page` values (observed: per_page=50 → 500,
+  // per_page=20 → 200 on the same MR). We paginate via x-next-page anyway, so
+  // a smaller page just means a few more requests.
+  const PER_PAGE = 20;
 
   while (page <= MAX_PAGES) {
-    const endpoint = `${baseEndpoint}?unidiff=true&per_page=50&page=${page}`;
+    const endpoint = `${baseEndpoint}?unidiff=true&per_page=${PER_PAGE}&page=${page}`;
     const res = await fetch(endpoint, { headers: { "PRIVATE-TOKEN": token } });
     if (!res.ok) {
       throw new Error(`GitLab diffs ${res.status}: ${await res.text()}`);
