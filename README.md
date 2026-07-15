@@ -1,6 +1,6 @@
 # tk-generator
 
-AI-генератор тест-кейсов: на вход — ссылка на задачу Jira (обязательно), страница Confluence и/или макет Figma (опционально); на выход — массив тест-кейсов, который можно прямо в браузере отредактировать и выгрузить в Allure TestOps (реальный экспорт при настроенном `ALLURE_*`, иначе mock).
+AI-генератор тест-кейсов: на вход — ссылка на задачу Jira (обязательно), страница Confluence, макет Figma и/или **merge request GitLab** (опционально); на выход — массив тест-кейсов, который можно прямо в браузере отредактировать и выгрузить в Allure TestOps (реальный экспорт при настроенном `ALLURE_*`, иначе mock).
 
 Пайплайн **двухфазный**: сначала из ТЗ извлекается структурированная `RequirementsSpec`, пользователь её ревьюит/правит в форме, затем по подтверждению запускается генерация кейсов. Это даёт ранний контроль качества — если планер чего-то не понял, дешевле поправить спеку, чем выкидывать 18 готовых кейсов.
 
@@ -12,6 +12,7 @@ AI-генератор тест-кейсов: на вход — ссылка на
 - **LLM** — `openai` SDK с кастомным `baseURL: https://api.aitunnel.ru/v1/`. Захардкоженная гибридная пара моделей: **`gpt-5.4-mini`** для Plan-стадии (анализ макетов Figma — лучше извлекает ui_states / EditingWithValidationError / DatePickerOpen) и **`gpt-5.4-nano`** для всех downstream-стадий (генераторы, dedup, critique — после структурированной спеки задачи механические, nano стоит в ~4× дешевле при том же покрытии). Подробнее в [PLAN_MODEL/WORK_MODEL](apps/api/src/services/generation.service.ts).
 - **Figma** — Images API → скачивание PNG → ресайз `sharp` → base64 → vision-модель
 - **Confluence** — storage → markdown через `turndown`
+- **GitLab MR** — дифф merge request (`/diffs?unidiff=true`) → детерминированная «карта изменений» **без LLM** (`parse-diff` + `web-tree-sitter`: только продуктовые файлы + дерево изменённых символов) → LLM-стадия digest → факты реализации вливаются в `RequirementsSpec` (см. [MR как источник](#mr-как-источник-gitlab))
 - **JSON** — `response_format: json_schema` → `json_object` → `jsonrepair` fallback
 - Монорепо на pnpm workspaces
 
@@ -33,6 +34,8 @@ apps/
         jira.service.ts               REST + ADF→text
         confluence.service.ts         storage→markdown
         figma.service.ts              nodes/images → PNG → ресайз → base64
+        gitlab.service.ts             MR /diffs (paginated) + files/raw @ head SHA
+        changeMap.service.ts          детерминированно: фильтр продукт-файлов + parse-diff + tree-sitter → ChangeMap
         pipeline.ts                   runPlanOnly (Phase 1) / runGenerateCases (Phase 2)
         generation.service.ts         runPlanStage + runDownstreamStages + PLAN_MODEL/WORK_MODEL
         jobRegistry.ts                in-memory SSE channels + ensureJobChannel
@@ -58,9 +61,10 @@ apps/
             gen-validation.ts         format + required (по одному кейсу на правило)
             merge.ts                  renumber TК-<KEY>-NN сквозно
             dedup.ts                  cross-generator dedup + few-shot из реального YP-4805
+            code-digest.ts            ChangeMap → ImplementationDigest (факты реализации из MR)
       allure/client.ts                реальный клиент Allure TestOps (custom fields, scenario steps)
       plugins/prisma.ts
-    prisma/schema.prisma              Job(planSpec, tokenUsage) / TestCase(position) / Source
+    prisma/schema.prisma              Job(planSpec, tokenUsage, mrUrl, mrDigest) / TestCase(position) / Source
     Dockerfile                        multi-stage build для prod
   web/                React-приложение
     src/
@@ -125,7 +129,7 @@ pnpm db:migrate
 
 ## Запуск без реальных токенов
 
-Чтобы прогнать UI без обращения к Jira/Confluence/Figma/LLM, открой [http://localhost:5173/?mock=1](http://localhost:5173/?mock=1) — пайплайн вернёт фиксированные 4 тест-кейса из [apps/api/src/services/mockCases.ts](apps/api/src/services/mockCases.ts). В mock-режиме обе фазы шорткатятся в одно действие (без paused-state на спеке). API-эндпоинт тот же режим имеет через `POST /api/generate?mock=1`. Allure-экспорт работает в mock-режиме автоматически, если не заданы `ALLURE_BASE_URL` + `ALLURE_TOKEN` + `ALLURE_PROJECT_ID`.
+Чтобы прогнать UI без обращения к Jira/Confluence/Figma/GitLab/LLM, открой [http://localhost:5173/?mock=1](http://localhost:5173/?mock=1) — пайплайн вернёт фиксированные 4 тест-кейса из [apps/api/src/services/mockCases.ts](apps/api/src/services/mockCases.ts). В mock-режиме обе фазы шорткатятся в одно действие (без paused-state на спеке). API-эндпоинт тот же режим имеет через `POST /api/generate?mock=1`. Allure-экспорт работает в mock-режиме автоматически, если не заданы `ALLURE_BASE_URL` + `ALLURE_TOKEN` + `ALLURE_PROJECT_ID`.
 
 ## Pipeline генерации
 
@@ -137,7 +141,8 @@ pnpm db:migrate
 2. В фоне (`runPlanOnly` → [pipeline.ts](apps/api/src/services/pipeline.ts)):
    - параллельный fetch Jira (REST + ADF→text) и Confluence (storage→markdown через `turndown`);
    - Figma: парсинг URL → `GET /v1/files/:key/nodes` или top-level frames → `GET /v1/images/:key` → скачивание PNG → ресайз до `FIGMA_MAX_WIDTH` → base64;
-   - **Plan-стадия** ([v3/plan.ts](apps/api/src/llm/prompts/v3/plan.ts)) — `Jira + Confluence + Figma → RequirementsSpec`. Модель — `gpt-5.4-mini` (reasoning). Спека включает (см. [types.ts](apps/api/src/llm/prompts/v3/types.ts)):
+   - **MR (если задан `mrUrl`)** — статус `analyzing_code`: `fetchMr` тянет дифф + метаданные, `buildChangeMap` детерминированно (без LLM) фильтрует продуктовые файлы и строит дерево изменённых символов (tree-sitter по полному тексту файла на head SHA), затем `runCodeDigestStage` (`gpt-5.4-nano`) сводит карту в `ImplementationDigest`. Сбой любого шага — non-fatal (лог «MR пропущен: …», пайплайн продолжает на остальных источниках). Подробнее — [MR как источник](#mr-как-источник-gitlab);
+   - **Plan-стадия** ([v3/plan.ts](apps/api/src/llm/prompts/v3/plan.ts)) — `Jira + Confluence + Figma + Код(MR) → RequirementsSpec`. Модель — `gpt-5.4-mini` (reasoning). Код-факты из digest вплетаются в `rules` / `ui_elements` / `negative_scenarios` / `risk_areas`, расхождения «код ↔ требования» уходят в `open_questions`. Спека включает (см. [types.ts](apps/api/src/llm/prompts/v3/types.ts)):
      - `feature_summary`, `in_scope` / `out_of_scope`, `actors`, `entry_points`, `ui_elements`, `prohibitions`, `open_questions`;
      - `rules[]` с обязательным `test_category` ∈ `{boundary, format, required, business}` — диспетчер для специализированных генераторов;
      - **`ui_states[]`** — явное перечисление distinct UI-состояний с `available_actions`, `visible_elements`, `entered_by`, `is_terminal`. Plan извлекает их из макетов Figma (несколько состояний одного экрана = несколько записей) и из AC. Эталонный few-shot в промпте — фича со scheduled-датой: `Editing → Scheduled (cancellable) → Sent (terminal, по наступлении даты)`.
@@ -177,6 +182,38 @@ pnpm db:migrate
 
 Для сравнения, монолитный single-call Generate на gpt-5.4-nano без новой архитектуры выдавал 11 кейсов за 108 с, при этом полностью пропускал negative_scenarios и не различал time-based переходы.
 
+## MR как источник (GitLab)
+
+Четвёртый **опциональный** источник. Идея: детали реализации (реальные поля, валидации, обработка ошибок, новые состояния/флаги, изменения API) часто не отражены в Jira/Figma — они видны только в коде. MR-дифф даёт их «из первых рук».
+
+Ключевое решение — **не полагаться на LLM для механической части**. Дифф превращается в структуру двумя ступенями:
+
+1. **Stage 0 — детерминированно, без LLM** ([changeMap.service.ts](apps/api/src/services/changeMap.service.ts)):
+   - `GET /diffs?unidiff=true` (актуальный эндпоинт, не устаревший `/changes`; пагинация по `x-next-page`, `per_page=20` — некоторые инсталляции GitLab 500-ят на больших страницах);
+   - **фильтр продукт/системное**: флаг `generated_file` от GitLab + деналист (`*.lock`, `dist/`, `*.min.js`, снапшоты, миграции, бинарники, ассеты) через `ignore`;
+   - `parse-diff` → диапазоны изменённых строк;
+   - **`web-tree-sitter`** (WASM, без нативной сборки; грамматики TS/JS из `@vscode/tree-sitter-wasm`) строит AST по полному тексту файла на head SHA и мапит изменённые строки на **дерево изменённых символов** (функции/классы/интерфейсы/поля/экспорты). Нет грамматики для языка → graceful fallback на уровень файл+хунк.
+2. **Stage 1 — LLM осмысляет готовую структуру** ([code-digest.ts](apps/api/src/llm/prompts/v4/code-digest.ts)): `ChangeMap → ImplementationDigest` (`changed_areas`, `new_or_changed_fields`, `validation_rules`, `error_handling`, `state_or_flow_changes`, `api_changes`, `risk_flags`, `divergences_from_requirements`). Агент валидирует и переводит код в тест-факты, а не парсит сырой шумный дифф — меньше токенов, меньше галлюцинаций.
+
+Digest вливается в Plan-промпт как «Источник 4 — Код»; downstream-генераторы не меняются — они автоматически учитывают обогащённую спеку. Пользователь ревьюит одну спеку, как и раньше (отдельного UI для кода нет). Сырой снапшот `{ changeMap, digest }` сохраняется в `Job.mrDigest` для отладки (в API не отдаётся).
+
+**Anti-hallucination:** digest-промпт запрещает выдумывать то, чего нет в карте; неизвестное (тексты ошибок, точные HTTP-пути, значения enum) уходит в `open_questions`, а не додумывается.
+
+### Эмпирика (A/B на одной задаче: с MR vs Jira-only)
+
+| Задача | Jira AC | Без MR | С MR | Что дал MR |
+|---|---|---:|---:|---|
+| MO-4068 | подробный | 4 | 9 | подтвердил правила + слой устойчивости (риски из кода) + расхождение в `open_questions` |
+| KR-3010 | **пустой** | 5 (по догадке из заголовка) | **13** (по реальному коду) | раскрыл саму фичу: drawer экспорта, выбор reportType/period, модалка отмены, гонка `isLatestExport(generation)`, 3 инфра-негатива |
+
+Вывод: ценность тем выше, чем беднее ТЗ. На тонком описании MR превращает «догадки по заголовку» в кейсы по фактической реализации (включая concurrency-guard и обработку ошибок, которых в Jira нет); на богатом ТЗ — работает как корроборация и добавляет нефункциональный слой.
+
+### Требования к доступу
+
+- `GITLAB_BASE_URL` + `GITLAB_TOKEN` (Personal Access Token, scope **`read_api`**);
+- у пользователя токена должен быть доступ к merge requests проекта (роль **Reporter** и выше — Guest не видит MR/код в приватных проектах);
+- без `GITLAB_*` MR-поле просто игнорируется, пайплайн работает на Jira/Confluence/Figma.
+
 ## Endpoints
 
 | Метод | Путь | Назначение |
@@ -197,11 +234,13 @@ pnpm db:migrate
 ### JobStatus
 
 ```
-pending → fetching_sources → rendering_figma → calling_llm
+pending → fetching_sources → rendering_figma → analyzing_code → calling_llm
        → plan_ready                 ← Phase 1 closes here, waits for user
        → generating_cases → persisting → done
        → failed                     ← в любой точке при ошибке
 ```
+
+`analyzing_code` — только если задан `mrUrl`: анализ диффа MR (change-map + digest) перед Plan-стадией.
 
 `plan_ready` — особое состояние «pipeline активен, но ждёт действия пользователя»: Sidebar блокирует поля источников (новый job сейчас не запустить), Results прячет лоадер и empty-banner, PlanSpecViewer — фокус всей сцены.
 
@@ -213,6 +252,9 @@ pending → fetching_sources → rendering_figma → calling_llm
 - `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_TOKEN`
 - `CONFLUENCE_BASE_URL`, `CONFLUENCE_EMAIL`, `CONFLUENCE_TOKEN`
 - `FIGMA_TOKEN`, `FIGMA_MAX_WIDTH` (максимальная ширина PNG, отдаваемого vision-модели)
+- **GitLab MR** (опционально — без них MR-поле игнорируется):
+  - `GITLAB_BASE_URL`, `GITLAB_TOKEN` (PAT, scope `read_api`; нужен доступ к MR проекта, роль ≥ Reporter)
+  - `GITLAB_MAX_DIFF_CHARS` (по умолчанию 60000 — лимит суммарного диффа, уносимого в change-map / digest)
 - `DATABASE_URL` (по умолчанию совпадает с docker-compose: `postgresql://tk:tk@localhost:5433/tk_generator`)
 - **Allure TestOps** (опционально — без них экспорт работает в mock-режиме):
   - `ALLURE_BASE_URL`, `ALLURE_TOKEN`, `ALLURE_PROJECT_ID`
