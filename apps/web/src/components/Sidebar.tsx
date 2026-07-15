@@ -11,6 +11,7 @@ const ACTIVE_STATUSES = new Set([
   "pending",
   "fetching_sources",
   "rendering_figma",
+  "analyzing_code",
   "calling_llm",
   "plan_ready",
   "generating_cases",
@@ -62,6 +63,14 @@ export function Sidebar() {
           disabled={inputsDisabled}
           onChange={(v) => setSource("figma", v)}
         />
+        <TextField
+          id="mr"
+          label="Merge Request (GitLab)"
+          placeholder="https://gitlab.example.com/group/project/-/merge_requests/123"
+          value={sources.mr}
+          disabled={inputsDisabled}
+          onChange={(v) => setSource("mr", v)}
+        />
 
         <div className="area-hint">
           <InfoIcon size={14} />
@@ -72,8 +81,8 @@ export function Sidebar() {
             </div>
             <div className="hint-bullet">
               · Обратите внимание, что поле «Задача (Jira)» обязательно для
-              заполнения, а поля «Документация (Confluence)» и «Макеты (Figma)»
-              являются опциональными.
+              заполнения, а поля «Документация (Confluence)», «Макеты (Figma)»
+              и «Merge Request (GitLab)» являются опциональными.
             </div>
             <div className="hint-bullet">
               · Чем больше контекста по функциональности вы предоставите
