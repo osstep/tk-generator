@@ -2,8 +2,10 @@
 
 ## Текущее состояние
 
-**Статус:** MVP работает end-to-end. Генерация кейсов разложена на трёхстадийный LLM-пайплайн (Plan → Generate → Critique, v3-промпты); промежуточный `RequirementsSpec` персистится в `Job.planSpec` для отладки качества. Allure TestOps экспорт реальный и проверен на боевом проекте (id=35): кейсы создаются с CF (Component/Page/Feature, включая системные с negative cfId), шаги в Allure v2-формате (legacy → migrate). CF-комбобоксы подтягивают валидные значения из Allure API. Mock-fallback при отсутствии `ALLURE_*` env.
-**Последнее обновление:** 2026-05-26T13:50:00Z
+**Статус:** MVP работает end-to-end. Пайплайн — **двухфазный**: Phase 1 (`runPlanOnly`) тянет источники + Plan-стадия → `RequirementsSpec` персистится в `Job.planSpec`, job встаёт в `plan_ready`; пользователь ревьюит/правит спеку (форм-редактор в web); Phase 2 (`runGenerateCases`) — **v4-фан-аут из 5 специализированных генераторов** (access/boundary/business/negative/validation) → merge → dedup → critique (find+apply). Модели захардкожены: `PLAN_MODEL=gpt-5.4-mini`, `WORK_MODEL=gpt-5.4-nano` (reasoning). Allure TestOps экспорт реальный (проект id=35). Mock-fallback при `?mock=1`.
+
+**НОВОЕ (ветка `feat/mr-source`, не в main):** добавлен 4-й опциональный источник — **GitLab merge request**. Phase 1 при наличии `mrUrl` тянет дифф (`/diffs?unidiff=true`), детерминированно (без LLM) строит `ChangeMap` только по продуктовым файлам с деревом изменённых символов (parse-diff + web-tree-sitter, грамматики `@vscode/tree-sitter-wasm`), затем LLM-стадия `runCodeDigestStage` → `ImplementationDigest`, который вливается в Plan-промпт как «Источник 4 — Код». Код-факты попадают в `rules`/`ui_elements`/`negative_scenarios`/`risk_areas`, расхождения с ТЗ → `open_questions`. Новый статус `analyzing_code`. Всё зелёное (typecheck 3/3, тесты 25/25), проверено: boot + mock-регрессия + рендер поля в UI. НЕ проверено вживую (нужен `GITLAB_*` токен).
+**Последнее обновление:** 2026-07-15T14:10:00Z
 
 ## Архитектура
 
@@ -118,10 +120,9 @@ pnpm dev           # параллельно поднимает api (:3000) и we
 
 ## Следующие шаги
 
-1. Unit-тесты на: `lib/markdown` round-trip, `parseJiraKey`, `adfToText`, `parseFigmaUrl`, `AiTunnelClient.generateStructured`, `AllureClient`, `generateTestCases` оркестратор (с замоканным LLMClient).
-2. Confluence smoke на реальной странице.
-3. Кеш Figma PNG в Postgres (сейчас перерендер при каждом запросе).
-4. UI-вьюер `planSpec` (для QA-лида: «что система поняла из задачи» перед/после генерации).
-5. PUT `/api/jobs/:id/plan-spec` + перезапуск только Generate+Critique без повторного Plan — для ручной коррекции спеки и быстрых итераций без Figma-токенов.
-6. Усиление Plan под узкие задачи: явно тянуть состояния из `ui_elements` как entry-точки тестирования, когда rules мало.
-7. Перенос job registry на BullMQ + Redis (когда появится multi-user / нужно переживать рестарт).
+1. **Проверить MR-фичу вживую:** задать `GITLAB_BASE_URL` + `GITLAB_TOKEN` (PAT, scope `read_api`) в `apps/api/.env`, прогнать Jira + реальный MR URL, убедиться что digest вливается в спеку (rules/negative_scenarios/risk_areas из кода, расхождения в open_questions). Затем мёрж `feat/mr-source` (PR, как #1).
+2. MR follow-ups (вне текущего скоупа): граф влияния `dependency-cruiser --reaches`; `ts-morph` для точного дифа сигнатур base↔head; несколько MR на задачу; MR как единственный вход без Jira; отдельная редактируемая секция digest в UI.
+3. Unit-тесты на: `lib/markdown` round-trip, `parseJiraKey`, `adfToText`, `parseFigmaUrl`, `AiTunnelClient.generateStructured`, `AllureClient`.
+4. Кеш Figma PNG в Postgres (сейчас перерендер при каждом запросе).
+5. Усиление Plan под узкие задачи: явно тянуть состояния из `ui_elements` как entry-точки тестирования, когда rules мало.
+6. Перенос job registry на BullMQ + Redis (когда появится multi-user / нужно переживать рестарт).
