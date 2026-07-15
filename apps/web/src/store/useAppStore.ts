@@ -6,6 +6,7 @@ export interface SourcesState {
   jira: string;
   confluence: string;
   figma: string;
+  mr: string;
 }
 
 export type ViewMode = "current" | "history";
@@ -63,7 +64,7 @@ let toastSeq = 0;
 const TOAST_TTL_MS = 3500;
 
 export const useAppStore = create<AppState>((set, get) => ({
-  sources: { jira: "", confluence: "", figma: "" },
+  sources: { jira: "", confluence: "", figma: "", mr: "" },
   setSource: (key, value) =>
     set((s) => ({ sources: { ...s.sources, [key]: value } })),
   clearSource: (key) =>
@@ -148,6 +149,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           jira: job.jiraUrl,
           confluence: job.confluenceUrl ?? "",
           figma: job.figmaUrl ?? "",
+          mr: job.mrUrl ?? "",
         },
       });
     } catch (err) {
@@ -218,6 +220,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           jiraUrl: sources.jira.trim(),
           confluenceUrl: sources.confluence.trim() || undefined,
           figmaUrl: sources.figma.trim() || undefined,
+          mrUrl: sources.mr.trim() || undefined,
         },
         { mock: useMock },
       );

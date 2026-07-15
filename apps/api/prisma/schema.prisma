@@ -13,9 +13,13 @@ model Job {
   jiraUrl       String
   confluenceUrl String?
   figmaUrl      String?
+  mrUrl         String?
   error         String?
   planSpec      Json?
   tokenUsage    Json?
+  // Debug-only snapshot of the deterministic change-map + code digest built
+  // from the MR diff. Not surfaced in the UI; folded into planSpec.
+  mrDigest      Json?
   createdAt     DateTime   @default(now())
   updatedAt     DateTime   @updatedAt
   testCases     TestCase[]

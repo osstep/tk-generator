@@ -37,6 +37,13 @@ const ConfigSchema = z.object({
   FIGMA_TOKEN: z.string().optional(),
   FIGMA_MAX_WIDTH: z.coerce.number().int().positive().default(2048),
 
+  // GitLab merge-request analysis (optional source). Self-hosted GitLab base
+  // URL + a Personal Access Token with read_api scope. GITLAB_MAX_DIFF_CHARS
+  // caps the total diff text carried into the change-map / digest stage.
+  GITLAB_BASE_URL: z.string().url().optional(),
+  GITLAB_TOKEN: z.string().optional(),
+  GITLAB_MAX_DIFF_CHARS: z.coerce.number().int().positive().default(60000),
+
   ALLURE_BASE_URL: z.string().url().optional(),
   ALLURE_TOKEN: z.string().optional(),
   ALLURE_PROJECT_ID: z.coerce.number().int().positive().optional(),

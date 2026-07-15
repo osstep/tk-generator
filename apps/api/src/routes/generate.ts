@@ -16,7 +16,7 @@ export async function registerGenerateRoute(app: FastifyInstance, deps: RouteDep
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
-    const { jiraUrl, confluenceUrl, figmaUrl } = parsed.data;
+    const { jiraUrl, confluenceUrl, figmaUrl, mrUrl } = parsed.data;
 
     const useMocks = (req.query as Record<string, string> | undefined)?.mock === "1";
 
@@ -26,6 +26,7 @@ export async function registerGenerateRoute(app: FastifyInstance, deps: RouteDep
         jiraUrl,
         confluenceUrl: confluenceUrl ?? null,
         figmaUrl: figmaUrl ?? null,
+        mrUrl: mrUrl ?? null,
       },
     });
     createJobChannel(job.id);

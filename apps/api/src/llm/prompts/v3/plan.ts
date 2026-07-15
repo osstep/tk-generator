@@ -1,20 +1,43 @@
 import type { LLMMessage } from "../../LLMClient.js";
 import type { FigmaImage, JiraInput } from "./types.js";
+import type { ImplementationDigest } from "../v4/code-digest.js";
 
 export interface BuildPlanPromptArgs {
   jira: JiraInput;
   confluenceMarkdown?: string;
   figmaImages?: FigmaImage[];
+  /**
+   * Implementation facts distilled from a GitLab MR diff (see
+   * runCodeDigestStage). When present, appended as «Источник 4 — Код» so the
+   * Plan can fold real field validations, error handling, and state changes
+   * into the RequirementsSpec.
+   */
+  implementationDigest?: ImplementationDigest;
 }
 
 const SYSTEM_PROMPT = `Ты — системный аналитик. Тебе дают исходники задачи (Jira, опционально Confluence, опционально макеты Figma как изображения). Твоя единственная задача — извлечь структурированный список фактов о том, что разрабатывается в этой задаче. Тест-кейсы НЕ пишутся — это сделает другой этап.
 
 # Иерархия источников
-1. Jira (описание + критерии приёмки) — функциональные требования, источник истины по поведению.
+1. Jira (описание + критерии приёмки) — функциональные требования, источник истины по НАМЕРЕНИЮ и поведению.
 2. Figma — источник истины по UI: реальные подписи полей, кнопок, состояний, заголовков, плейсхолдеров.
 3. Confluence — дополнительный контекст / спецификация.
+4. Код (дифф MR) — источник истины по РЕАЛИЗАЦИИ: фактические поля, их валидации, обработка ошибок, реально построенные состояния / переходы / фичефлаги, изменения API.
 
-При конфликте: Jira AC > Figma > Confluence > Jira summary.
+При конфликте по UI (подписи, состояния экрана): Jira AC > Figma > Confluence > Jira summary.
+При конфликте по НАМЕРЕНИЮ / ожидаемому поведению: приоритет у Jira AC над кодом — код мог реализовать не то, что требовалось (это фиксируется как расхождение, см. ниже). НО конкретные валидации, форматы, числовые / временные / длиннотные границы и edge-cases, найденные в коде, добавляй как отдельные \`rules\` / элементы, даже если их нет в Jira: код показывает, что фактически проверяется в системе, и это ценно для тестирования.
+
+# Как использовать Источник 4 — Код (реализация из MR)
+
+Если среди источников есть «Источник 4 — Код», вплетай его факты в соответствующие разделы вывода (не выделяй код в отдельную секцию — его факты обогащают обычные разделы):
+- новые / изменённые поля и их валидации (форматы, min/max, обязательность, enum, допустимые значения) → в \`rules\` с корректным \`test_category\` (числовая / временная / длиннотная граница → \`boundary\` с тройкой границ; формат типового поля email/url/phone/password → \`format\`; обязательность → \`required\`; иначе → \`business\`) и в \`ui_elements\`, если это видимый элемент;
+- обработка ошибок из кода (что происходит при сбое: отказ сети, 4xx/5xx от бэкенда, отклонение невалидного ввода на уровне API) → в \`negative_scenarios\` как инфраструктурный / внешний негатив (\`source: "inferred"\`, если этого нет в Jira AC), а релевантные теги — в \`risk_areas\`;
+- новые состояния / переходы / фичефлаги из кода → в \`ui_states\` и \`state_transitions\`;
+- \`risk_flags\` из кода → в \`risk_areas\` (только теги из того же закрытого списка network/session/rbac/concurrency/external-api/persistence/navigation);
+- расхождения «код vs требования» (\`divergences_from_requirements\`) → в \`open_questions\`, чтобы следующий этап знал о них и ничего не выдумывал.
+
+Запрет прежний и строгий: не выдумывай того, чего нет НИ в Jira, НИ в коде / макетах. Код — это разрешённый источник фактов, а не повод фантазировать.
+
+Код НЕ отменяет Hard self-check по границам: если из кода следует числовое / временное / форматное ограничение (мин/макс длины, диапазон дат, лимит суммы, шаг счётчика) — соответствующее правило в \`rules\` обязано иметь \`boundaries\` с тройкой границ (−1 / ровно / +1) ровно так же, как для ограничений из Jira.
 
 # Что нужно извлечь
 
@@ -267,6 +290,74 @@ const SYSTEM_PROMPT = `Ты — системный аналитик. Тебе д
 Возвращай **только** JSON-объект ровно той схемы, что описана выше. Без markdown-обёрток, без пояснений, без префикса.
 `;
 
+/**
+ * Render the ImplementationDigest as human-readable, Russian-structured text
+ * (headers + sub-lists) rather than a raw JSON dump — the Plan model folds
+ * prose into the spec far more reliably than nested JSON. Empty sections are
+ * omitted so the model isn't nudged to invent facts.
+ */
+function serializeDigest(d: ImplementationDigest): string {
+  const lines: string[] = [
+    "# Источник 4 — Код (реализация из MR)",
+    "Факты РЕАЛИЗАЦИИ, извлечённые из merge request. Вплетай их в rules / ui_elements / negative_scenarios / ui_states / state_transitions / risk_areas / open_questions по правилам из системного промпта.",
+  ];
+
+  if (d.changed_areas.length > 0) {
+    lines.push("", "## Затронутые области");
+    for (const a of d.changed_areas) lines.push(`- ${a}`);
+  }
+
+  if (d.new_or_changed_fields.length > 0) {
+    lines.push("", "## Новые / изменённые поля");
+    for (const f of d.new_or_changed_fields) {
+      const parts = [`«${f.name || "(без имени)"}»`];
+      if (f.location) parts.push(`где: ${f.location}`);
+      if (f.validation) parts.push(`валидация: ${f.validation}`);
+      parts.push(`обязательное: ${f.required ? "да" : "нет"}`);
+      lines.push(`- ${parts.join("; ")}`);
+    }
+  }
+
+  if (d.validation_rules.length > 0) {
+    lines.push("", "## Правила валидации (из кода)");
+    for (const r of d.validation_rules) lines.push(`- ${r}`);
+  }
+
+  if (d.error_handling.length > 0) {
+    lines.push("", "## Обработка ошибок (из кода)");
+    for (const e of d.error_handling) {
+      lines.push(
+        `- ${e.trigger || "(триггер не указан)"} → ${e.behavior || "(поведение не указано)"}`,
+      );
+    }
+  }
+
+  if (d.state_or_flow_changes.length > 0) {
+    lines.push("", "## Изменения состояний / потока");
+    for (const s of d.state_or_flow_changes) lines.push(`- ${s}`);
+  }
+
+  if (d.api_changes.length > 0) {
+    lines.push("", "## Изменения API");
+    for (const a of d.api_changes) {
+      const head = [a.method, a.path].filter(Boolean).join(" ").trim();
+      lines.push(`- ${head || "(эндпоинт не указан)"}${a.notes ? ` — ${a.notes}` : ""}`);
+    }
+  }
+
+  if (d.risk_flags.length > 0) {
+    lines.push("", "## Флаги риска (из кода)");
+    lines.push(`- ${d.risk_flags.join(", ")}`);
+  }
+
+  if (d.divergences_from_requirements.length > 0) {
+    lines.push("", "## Расхождения «код vs требования» (→ open_questions)");
+    for (const dv of d.divergences_from_requirements) lines.push(`- ${dv}`);
+  }
+
+  return lines.join("\n");
+}
+
 export function buildPlanPrompt(args: BuildPlanPromptArgs): LLMMessage[] {
   const userParts: LLMMessage["content"] = [];
 
@@ -301,6 +392,13 @@ export function buildPlanPrompt(args: BuildPlanPromptArgs): LLMMessage[] {
       userParts.push({ type: "text", text: `Макет: ${img.name}` });
       userParts.push({ type: "image", dataUrl: img.dataUrl });
     }
+  }
+
+  if (args.implementationDigest) {
+    userParts.push({
+      type: "text",
+      text: serializeDigest(args.implementationDigest),
+    });
   }
 
   userParts.push({
