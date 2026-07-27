@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, type ReactNode } from "react";
 import { CloseIcon } from "../icons";
 
 interface Props {
@@ -10,6 +10,8 @@ interface Props {
   disabled?: boolean;
   onChange: (val: string) => void;
   onClear?: () => void;
+  /** Optional node rendered on the label row, right-aligned (e.g. a toggle). */
+  labelAccessory?: ReactNode;
 }
 
 export function TextField(props: Props) {
@@ -18,8 +20,11 @@ export function TextField(props: Props) {
   return (
     <div className="field">
       <div className="field-label">
-        {props.label}
-        {props.required ? <span className="field-required">*</span> : null}
+        <span>
+          {props.label}
+          {props.required ? <span className="field-required">*</span> : null}
+        </span>
+        {props.labelAccessory}
       </div>
       <div className="input-wrap">
         <input

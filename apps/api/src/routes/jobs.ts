@@ -11,7 +11,8 @@ interface JobsRouteDeps {
   llm: LLMClient;
 }
 
-function jiraKeyFromUrl(url: string): string | null {
+function jiraKeyFromUrl(url: string | null): string | null {
+  if (!url) return null;
   const m = url.match(/([A-Z]+-\d+)/);
   return m ? (m[1] ?? null) : null;
 }
@@ -27,7 +28,8 @@ export async function registerJobsRoutes(app: FastifyInstance, deps: JobsRouteDe
       id: j.id,
       status: j.status,
       jiraUrl: j.jiraUrl,
-      jiraKey: jiraKeyFromUrl(j.jiraUrl),
+      // Manual-text jobs have no key; show a friendly label instead of null.
+      jiraKey: j.jiraUrl ? jiraKeyFromUrl(j.jiraUrl) : "Ручной ввод",
       confluenceUrl: j.confluenceUrl,
       figmaUrl: j.figmaUrl,
       mrUrl: j.mrUrl,
@@ -54,8 +56,11 @@ export async function registerJobsRoutes(app: FastifyInstance, deps: JobsRouteDe
       id: job.id,
       status: job.status,
       jiraUrl: job.jiraUrl,
+      jiraText: job.jiraText,
       confluenceUrl: job.confluenceUrl,
+      confluenceText: job.confluenceText,
       figmaUrl: job.figmaUrl,
+      figmaImages: job.figmaImages,
       mrUrl: job.mrUrl,
       error: job.error,
       planSpec: job.planSpec,

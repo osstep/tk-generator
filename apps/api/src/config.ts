@@ -37,6 +37,10 @@ const ConfigSchema = z.object({
   FIGMA_TOKEN: z.string().optional(),
   FIGMA_MAX_WIDTH: z.coerce.number().int().positive().default(2048),
 
+  // Max request body size (bytes). Base64-encoded uploaded mockup images can be
+  // large, so the default Fastify 1 MB limit is raised. Default: 25 MB.
+  MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(25 * 1024 * 1024),
+
   // GitLab merge-request analysis (optional source). Self-hosted GitLab base
   // URL + a Personal Access Token with read_api scope. GITLAB_MAX_DIFF_CHARS
   // caps the total diff text carried into the change-map / digest stage.
