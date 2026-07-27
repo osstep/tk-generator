@@ -57,7 +57,9 @@ export function HistoryView() {
             <span className="history-item-count">{job.caseCount} ТК</span>
           </div>
           <div className="history-item-meta">
-            <span className="history-item-url" title={job.jiraUrl}>{job.jiraUrl}</span>
+            <span className="history-item-url" title={job.jiraUrl ?? "Ручной ввод ТЗ"}>
+              {job.jiraUrl ?? "Ручной ввод ТЗ"}
+            </span>
             <div className="history-item-actions">
               <span className="history-item-time">{relativeTime(job.createdAt)}</span>
               <button

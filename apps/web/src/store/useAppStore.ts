@@ -1,13 +1,44 @@
 import { create } from "zustand";
-import type { JobStatus, JobSummary, TestCase } from "@tk/shared";
+import type { JobStatus, JobSummary, TestCase, UploadedImage } from "@tk/shared";
 import { api } from "../lib/api";
 
+export type SourceMode = "url" | "text";
+export type FigmaMode = "url" | "images";
+
+/** String-valued fields of SourcesState settable via setSource. */
+export type SourceTextKey =
+  | "jira"
+  | "jiraText"
+  | "confluence"
+  | "confluenceText"
+  | "figma"
+  | "mr";
+
 export interface SourcesState {
+  jiraMode: SourceMode;
   jira: string;
+  jiraText: string;
+  confluenceMode: SourceMode;
   confluence: string;
+  confluenceText: string;
+  figmaMode: FigmaMode;
   figma: string;
+  figmaImages: UploadedImage[];
   mr: string;
 }
+
+const INITIAL_SOURCES: SourcesState = {
+  jiraMode: "url",
+  jira: "",
+  jiraText: "",
+  confluenceMode: "url",
+  confluence: "",
+  confluenceText: "",
+  figmaMode: "url",
+  figma: "",
+  figmaImages: [],
+  mr: "",
+};
 
 export type ViewMode = "current" | "history";
 
@@ -20,8 +51,12 @@ export interface Toast {
 
 interface AppState {
   sources: SourcesState;
-  setSource: (key: keyof SourcesState, value: string) => void;
-  clearSource: (key: keyof SourcesState) => void;
+  setSource: (key: SourceTextKey, value: string) => void;
+  clearSource: (key: SourceTextKey) => void;
+  setJiraMode: (mode: SourceMode) => void;
+  setConfluenceMode: (mode: SourceMode) => void;
+  setFigmaMode: (mode: FigmaMode) => void;
+  setFigmaImages: (images: UploadedImage[]) => void;
 
   jobId: string | null;
   status: JobStatus | "idle";
@@ -64,11 +99,19 @@ let toastSeq = 0;
 const TOAST_TTL_MS = 3500;
 
 export const useAppStore = create<AppState>((set, get) => ({
-  sources: { jira: "", confluence: "", figma: "", mr: "" },
+  sources: { ...INITIAL_SOURCES },
   setSource: (key, value) =>
     set((s) => ({ sources: { ...s.sources, [key]: value } })),
   clearSource: (key) =>
     set((s) => ({ sources: { ...s.sources, [key]: "" } })),
+  setJiraMode: (mode) =>
+    set((s) => ({ sources: { ...s.sources, jiraMode: mode } })),
+  setConfluenceMode: (mode) =>
+    set((s) => ({ sources: { ...s.sources, confluenceMode: mode } })),
+  setFigmaMode: (mode) =>
+    set((s) => ({ sources: { ...s.sources, figmaMode: mode } })),
+  setFigmaImages: (images) =>
+    set((s) => ({ sources: { ...s.sources, figmaImages: images } })),
 
   jobId: null,
   status: "idle",
@@ -146,9 +189,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         planSpec: job.planSpec ?? null,
         tokenUsage: job.tokenUsage ?? null,
         sources: {
-          jira: job.jiraUrl,
+          jiraMode: job.jiraText ? "text" : "url",
+          jira: job.jiraUrl ?? "",
+          jiraText: job.jiraText ?? "",
+          confluenceMode: job.confluenceText ? "text" : "url",
           confluence: job.confluenceUrl ?? "",
+          confluenceText: job.confluenceText ?? "",
+          figmaMode: job.figmaImages && job.figmaImages.length > 0 ? "images" : "url",
           figma: job.figmaUrl ?? "",
+          figmaImages: job.figmaImages ?? [],
           mr: job.mrUrl ?? "",
         },
       });
@@ -217,9 +266,21 @@ export const useAppStore = create<AppState>((set, get) => ({
           new URLSearchParams(window.location.search).get("mock") === "1");
       const res = await api.generate(
         {
-          jiraUrl: sources.jira.trim(),
-          confluenceUrl: sources.confluence.trim() || undefined,
-          figmaUrl: sources.figma.trim() || undefined,
+          // Jira / Confluence: send URL or pasted text depending on the mode.
+          jiraUrl: sources.jiraMode === "url" ? sources.jira.trim() || undefined : undefined,
+          jiraText: sources.jiraMode === "text" ? sources.jiraText.trim() || undefined : undefined,
+          confluenceUrl:
+            sources.confluenceMode === "url" ? sources.confluence.trim() || undefined : undefined,
+          confluenceText:
+            sources.confluenceMode === "text"
+              ? sources.confluenceText.trim() || undefined
+              : undefined,
+          // Figma: send URL or uploaded images depending on the mode.
+          figmaUrl: sources.figmaMode === "url" ? sources.figma.trim() || undefined : undefined,
+          figmaImages:
+            sources.figmaMode === "images" && sources.figmaImages.length > 0
+              ? sources.figmaImages
+              : undefined,
           mrUrl: sources.mr.trim() || undefined,
         },
         { mock: useMock },

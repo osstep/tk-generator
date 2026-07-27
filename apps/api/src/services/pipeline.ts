@@ -4,7 +4,11 @@ import type { Config } from "../config.js";
 import type { LLMClient } from "../llm/LLMClient.js";
 import { fetchJiraIssue, parseJiraKey, type JiraIssue } from "./jira.service.js";
 import { fetchConfluencePage } from "./confluence.service.js";
-import { fetchFigmaFrames, type FigmaFrame } from "./figma.service.js";
+import {
+  fetchFigmaFrames,
+  framesFromUploadedImages,
+  type FigmaFrame,
+} from "./figma.service.js";
 import { parseMrUrl, fetchMr, fetchFileAtRef } from "./gitlab.service.js";
 import { buildChangeMap } from "./changeMap.service.js";
 import { publish } from "./jobRegistry.js";
@@ -53,34 +57,65 @@ export async function runPlanOnly(
 
     if (useMocks) {
       jira = {
-        key: parseJiraKey(request.jiraUrl),
-        summary: "Mock summary for " + request.jiraUrl,
-        description: "Mock description (no external calls).",
+        key: request.jiraUrl ? parseJiraKey(request.jiraUrl) : "MANUAL",
+        summary: request.jiraUrl
+          ? "Mock summary for " + request.jiraUrl
+          : "Ручной ввод ТЗ",
+        description: request.jiraText || "Mock description (no external calls).",
       };
-      confluenceMarkdown = request.confluenceUrl ? "Mock confluence content." : undefined;
+      confluenceMarkdown =
+        request.confluenceText ??
+        (request.confluenceUrl ? "Mock confluence content." : undefined);
     } else {
-      const [jiraRes, confluenceRes] = await Promise.allSettled([
-        fetchJiraIssue(request.jiraUrl, { config }),
-        request.confluenceUrl
-          ? fetchConfluencePage(request.confluenceUrl, { config })
-          : Promise.resolve(undefined),
-      ]);
-
-      if (jiraRes.status === "rejected") throw jiraRes.reason;
-      jira = jiraRes.value;
-      publish(jobId, { type: "log", message: `Jira ${jira.key}: ${jira.summary}` });
-
-      if (confluenceRes.status === "fulfilled" && confluenceRes.value) {
-        confluenceMarkdown = confluenceRes.value;
-        publish(jobId, { type: "log", message: "Confluence: страница загружена" });
-      } else if (confluenceRes.status === "rejected") {
-        publish(jobId, {
-          type: "log",
-          message: `Confluence пропущен: ${describeError(confluenceRes.reason)}`,
-        });
+      // Jira: raw pasted text bypasses the REST fetch entirely.
+      if (request.jiraText) {
+        jira = {
+          key: request.jiraUrl ? parseJiraKey(request.jiraUrl) : "MANUAL",
+          summary: "Ручной ввод ТЗ",
+          description: request.jiraText,
+        };
+        publish(jobId, { type: "log", message: "Jira: текст вставлен вручную" });
+      } else {
+        // request.jiraUrl is guaranteed present here (schema refine: url|text).
+        jira = await fetchJiraIssue(request.jiraUrl!, { config });
+        publish(jobId, { type: "log", message: `Jira ${jira.key}: ${jira.summary}` });
       }
 
-      if (request.figmaUrl) {
+      // Confluence: raw pasted text bypasses the fetch; otherwise fetch by URL
+      // (non-fatal). Nothing supplied → skip.
+      if (request.confluenceText) {
+        confluenceMarkdown = request.confluenceText;
+        publish(jobId, { type: "log", message: "Confluence: текст вставлен вручную" });
+      } else if (request.confluenceUrl) {
+        try {
+          confluenceMarkdown = await fetchConfluencePage(request.confluenceUrl, { config });
+          publish(jobId, { type: "log", message: "Confluence: страница загружена" });
+        } catch (err) {
+          publish(jobId, {
+            type: "log",
+            message: `Confluence пропущен: ${describeError(err)}`,
+          });
+        }
+      }
+
+      // Figma: uploaded images bypass the Figma API (still resized locally).
+      if (request.figmaImages && request.figmaImages.length > 0) {
+        try {
+          figmaImages = await framesFromUploadedImages(
+            request.figmaImages,
+            config.FIGMA_MAX_WIDTH,
+          );
+          publish(jobId, {
+            type: "log",
+            message: `Figma: ${figmaImages.length} изображение(й) загружено вручную`,
+          });
+        } catch (err) {
+          publish(jobId, {
+            type: "log",
+            message: `Figma (изображения) пропущены: ${describeError(err)}`,
+          });
+        }
+      } else if (request.figmaUrl) {
         await updateStatus(prisma, jobId, "rendering_figma");
         publish(jobId, { type: "status", status: "rendering_figma" });
         try {
@@ -208,7 +243,7 @@ export async function runGenerateCases(
       );
     }
     const spec = parsed.data;
-    const jiraKey = parseJiraKey(job.jiraUrl);
+    const jiraKey = job.jiraUrl ? parseJiraKey(job.jiraUrl) : "MANUAL";
 
     await updateStatus(prisma, jobId, "generating_cases");
     publish(jobId, { type: "status", status: "generating_cases" });

@@ -10,9 +10,15 @@ datasource db {
 model Job {
   id            String     @id @default(uuid())
   status        String     @default("pending")
-  jiraUrl       String
+  // Nullable: a job can be created from pasted Jira text instead of a URL.
+  jiraUrl       String?
+  // Raw source text / uploaded mockups supplied directly by the user, used
+  // when the corresponding URL is absent (bypasses the external API fetch).
+  jiraText       String?
   confluenceUrl String?
+  confluenceText String?
   figmaUrl      String?
+  figmaImages   Json?
   mrUrl         String?
   error         String?
   planSpec      Json?

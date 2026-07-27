@@ -13,7 +13,8 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/api": {
-        target: "http://localhost:3000",
+        // Override with API_PROXY_TARGET when the API runs on a non-default port.
+        target: process.env.API_PROXY_TARGET ?? "http://localhost:3000",
         changeOrigin: true,
       },
     },

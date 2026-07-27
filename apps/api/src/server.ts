@@ -13,7 +13,10 @@ import { WORK_MODEL } from "./services/generation.service.js";
 
 async function main() {
   const config = loadConfig();
-  const app = Fastify({ logger: { level: config.LOG_LEVEL } });
+  const app = Fastify({
+    logger: { level: config.LOG_LEVEL },
+    bodyLimit: config.MAX_UPLOAD_BYTES,
+  });
 
   await app.register(cors, { origin: true, credentials: true });
   await app.register(sensible);
