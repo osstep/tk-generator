@@ -126,6 +126,13 @@ export async function registerJobsRoutes(app: FastifyInstance, deps: JobsRouteDe
     const channel = getJobChannel(req.params.id);
     if (!channel) return reply.code(404).send({ error: "Job channel not found" });
 
+    // Tell Fastify we're taking over the raw socket. Without this, Fastify v5
+    // sees the async handler resolve without a reply.send() call and ends the
+    // response itself shortly after — the long silence during Plan (~40s of
+    // LLM call with no events) would then drop the SSE connection and the
+    // client would never receive the `plan_ready` status update.
+    reply.hijack();
+
     reply.raw.writeHead(200, {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache, no-transform",
@@ -137,36 +144,38 @@ export async function registerJobsRoutes(app: FastifyInstance, deps: JobsRouteDe
       reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
     };
 
-    // A stream-terminal event means "this phase is done, nothing more will be
-    // written on this connection". Besides `done`/`error`, Phase 1 rests at
-    // `plan_ready` — treat it as terminal too, so we close the response and any
-    // buffering proxy in front of us flushes the events to the client instead
-    // of holding an open-but-idle stream forever (the infinite-loader bug).
-    const isStreamTerminal = (ev: ProgressEvent): boolean =>
-      ev.type === "done" ||
-      ev.type === "error" ||
-      (ev.type === "status" && ev.status === "plan_ready");
-
     // Replay buffered events first.
     for (const ev of channel.events) send(ev);
 
-    // Already at rest before we subscribed? (Phase 1 finished faster than the
-    // client connected.) Flush what we have and close.
-    const last = channel.events[channel.events.length - 1];
-    if (channel.closed || (last && isStreamTerminal(last))) {
+    if (channel.closed) {
       reply.raw.end();
       return;
     }
 
+    // SSE comment heartbeat keeps proxies / EventSource from declaring the
+    // connection dead during long stretches with no events (the Plan LLM call
+    // is the worst offender — ~40s of silence).
+    const heartbeat = setInterval(() => {
+      try {
+        reply.raw.write(`: ping\n\n`);
+      } catch {
+        clearInterval(heartbeat);
+      }
+    }, 15_000);
+    heartbeat.unref?.();
+
     const listener = (ev: ProgressEvent) => {
       send(ev);
-      if (isStreamTerminal(ev)) {
-        channel.off("event", listener);
+      if (ev.type === "done" || ev.type === "error") {
+        clearInterval(heartbeat);
         reply.raw.end();
       }
     };
     channel.on("event", listener);
 
-    req.raw.on("close", () => channel.off("event", listener));
+    req.raw.on("close", () => {
+      clearInterval(heartbeat);
+      channel.off("event", listener);
+    });
   });
 }
