@@ -137,17 +137,31 @@ export async function registerJobsRoutes(app: FastifyInstance, deps: JobsRouteDe
       reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
     };
 
+    // A stream-terminal event means "this phase is done, nothing more will be
+    // written on this connection". Besides `done`/`error`, Phase 1 rests at
+    // `plan_ready` — treat it as terminal too, so we close the response and any
+    // buffering proxy in front of us flushes the events to the client instead
+    // of holding an open-but-idle stream forever (the infinite-loader bug).
+    const isStreamTerminal = (ev: ProgressEvent): boolean =>
+      ev.type === "done" ||
+      ev.type === "error" ||
+      (ev.type === "status" && ev.status === "plan_ready");
+
     // Replay buffered events first.
     for (const ev of channel.events) send(ev);
 
-    if (channel.closed) {
+    // Already at rest before we subscribed? (Phase 1 finished faster than the
+    // client connected.) Flush what we have and close.
+    const last = channel.events[channel.events.length - 1];
+    if (channel.closed || (last && isStreamTerminal(last))) {
       reply.raw.end();
       return;
     }
 
     const listener = (ev: ProgressEvent) => {
       send(ev);
-      if (ev.type === "done" || ev.type === "error") {
+      if (isStreamTerminal(ev)) {
+        channel.off("event", listener);
         reply.raw.end();
       }
     };
