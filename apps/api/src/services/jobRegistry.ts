@@ -32,6 +32,10 @@ export function ensureJobChannel(jobId: string): JobEmitter {
   const existing = emitters.get(jobId);
   if (existing) {
     existing.closed = false;
+    // Phase 2 is a fresh event sequence — drop Phase 1's buffered events so a
+    // late subscriber doesn't replay the old (stream-terminal) `plan_ready`
+    // and immediately close its connection.
+    existing.events = [];
     return existing;
   }
   return createJobChannel(jobId);

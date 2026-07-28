@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { JobStatus, JobSummary, TestCase, UploadedImage } from "@tk/shared";
+import type { Job, JobStatus, JobSummary, TestCase, UploadedImage } from "@tk/shared";
 import { api } from "../lib/api";
 
 export type SourceMode = "url" | "text";
@@ -98,6 +98,34 @@ interface AppState {
 let toastSeq = 0;
 const TOAST_TTL_MS = 3500;
 
+// --- Job watchers -----------------------------------------------------------
+// The UI leaves the loading state when the job reaches a resting status. We
+// watch a job two ways at once:
+//   1. SSE — live status + logs (nice, but can be silently dropped in prod
+//      behind a buffering proxy, or die without reconnecting).
+//   2. Polling — a hard fallback that re-reads the job over plain HTTP and
+//      reconciles status/spec/cases, so the UI always converges even if SSE
+//      never delivers a single event. This is what fixes the "infinite loader
+//      while the spec is already created" bug.
+// Both are torn down together whenever we (re)attach, reset, or switch jobs.
+const POLL_INTERVAL_MS = 2500;
+// Statuses at which Phase 1 / Phase 2 come to rest — stop watching here.
+const RESTING_STATUSES = new Set<JobStatus>(["plan_ready", "done", "failed"]);
+
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+let unsubscribeSse: (() => void) | null = null;
+
+function stopJobWatchers() {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+  if (unsubscribeSse) {
+    unsubscribeSse();
+    unsubscribeSse = null;
+  }
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   sources: { ...INITIAL_SOURCES },
   setSource: (key, value) =>
@@ -176,6 +204,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
   async openHistoryJob(jobId) {
+    // We're switching away from whatever job is currently live — stop watching
+    // it so a stale poller/SSE can't clobber the record we're about to load.
+    stopJobWatchers();
     try {
       const job = await api.getJob(jobId);
       set({
@@ -235,7 +266,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
   },
 
-  reset: () =>
+  reset: () => {
+    stopJobWatchers();
     set({
       jobId: null,
       status: "idle",
@@ -245,7 +277,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       editMode: false,
       planSpec: null,
       tokenUsage: null,
-    }),
+    });
+  },
 
   async generate(opts) {
     const { sources } = get();
@@ -296,9 +329,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   attachToJob(jobId) {
-    api.subscribeJobEvents(jobId, (event) => {
+    // Fresh attach — drop any watchers from a previous phase/job first.
+    stopJobWatchers();
+
+    unsubscribeSse = api.subscribeJobEvents(jobId, (event) => {
+      // Ignore events for a job we've since navigated away from.
+      if (get().jobId !== jobId) return;
       if (event.type === "status") {
         set({ status: event.status });
+        if (RESTING_STATUSES.has(event.status)) {
+          void get().refreshJobMeta();
+          stopJobWatchers();
+        }
       } else if (event.type === "log") {
         set((s) => ({ logs: [...s.logs, event.message] }));
         if (
@@ -313,11 +355,42 @@ export const useAppStore = create<AppState>((set, get) => ({
         set({ status: "done", cases: event.testCases });
         void get().refreshJobMeta();
         get().showToast(`Сгенерировано тест-кейсов: ${event.testCases.length}`);
+        stopJobWatchers();
       } else if (event.type === "error") {
         set({ status: "failed", error: event.message });
         get().showToast("Ошибка генерации", "error");
+        stopJobWatchers();
       }
     });
+
+    // Polling fallback: reconcile the job status over plain HTTP regardless of
+    // SSE. Guarantees the loader clears once Phase 1 rests at `plan_ready`
+    // (and Phase 2 at `done`/`failed`) even if no SSE event ever arrives.
+    const poll = async () => {
+      if (get().jobId !== jobId) {
+        stopJobWatchers();
+        return;
+      }
+      let job: Job;
+      try {
+        job = await api.getJob(jobId);
+      } catch {
+        return; // transient — try again on the next tick
+      }
+      if (get().jobId !== jobId) return;
+      const patch: Partial<AppState> = {
+        status: job.status,
+        planSpec: job.planSpec ?? null,
+        tokenUsage: job.tokenUsage ?? null,
+      };
+      // Adopt persisted cases only once the job is truly done — while
+      // `generating_cases`/`persisting` the DB still holds the previous run.
+      if (job.status === "done") patch.cases = job.testCases;
+      if (job.error) patch.error = job.error;
+      set(patch);
+      if (RESTING_STATUSES.has(job.status)) stopJobWatchers();
+    };
+    pollTimer = setInterval(() => void poll(), POLL_INTERVAL_MS);
   },
 
   async generateCases() {
