@@ -11,7 +11,8 @@ interface JobsRouteDeps {
   llm: LLMClient;
 }
 
-function jiraKeyFromUrl(url: string): string | null {
+function jiraKeyFromUrl(url: string | null): string | null {
+  if (!url) return null;
   const m = url.match(/([A-Z]+-\d+)/);
   return m ? (m[1] ?? null) : null;
 }
@@ -27,9 +28,11 @@ export async function registerJobsRoutes(app: FastifyInstance, deps: JobsRouteDe
       id: j.id,
       status: j.status,
       jiraUrl: j.jiraUrl,
-      jiraKey: jiraKeyFromUrl(j.jiraUrl),
+      // Manual-text jobs have no key; show a friendly label instead of null.
+      jiraKey: j.jiraUrl ? jiraKeyFromUrl(j.jiraUrl) : "Ручной ввод",
       confluenceUrl: j.confluenceUrl,
       figmaUrl: j.figmaUrl,
+      mrUrl: j.mrUrl,
       caseCount: j._count.testCases,
       error: j.error,
       createdAt: j.createdAt.toISOString(),
@@ -53,8 +56,12 @@ export async function registerJobsRoutes(app: FastifyInstance, deps: JobsRouteDe
       id: job.id,
       status: job.status,
       jiraUrl: job.jiraUrl,
+      jiraText: job.jiraText,
       confluenceUrl: job.confluenceUrl,
+      confluenceText: job.confluenceText,
       figmaUrl: job.figmaUrl,
+      figmaImages: job.figmaImages,
+      mrUrl: job.mrUrl,
       error: job.error,
       planSpec: job.planSpec,
       tokenUsage: job.tokenUsage,
@@ -119,6 +126,13 @@ export async function registerJobsRoutes(app: FastifyInstance, deps: JobsRouteDe
     const channel = getJobChannel(req.params.id);
     if (!channel) return reply.code(404).send({ error: "Job channel not found" });
 
+    // Tell Fastify we're taking over the raw socket. Without this, Fastify v5
+    // sees the async handler resolve without a reply.send() call and ends the
+    // response itself shortly after — the long silence during Plan (~40s of
+    // LLM call with no events) would then drop the SSE connection and the
+    // client would never receive the `plan_ready` status update.
+    reply.hijack();
+
     reply.raw.writeHead(200, {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache, no-transform",
@@ -138,14 +152,30 @@ export async function registerJobsRoutes(app: FastifyInstance, deps: JobsRouteDe
       return;
     }
 
+    // SSE comment heartbeat keeps proxies / EventSource from declaring the
+    // connection dead during long stretches with no events (the Plan LLM call
+    // is the worst offender — ~40s of silence).
+    const heartbeat = setInterval(() => {
+      try {
+        reply.raw.write(`: ping\n\n`);
+      } catch {
+        clearInterval(heartbeat);
+      }
+    }, 15_000);
+    heartbeat.unref?.();
+
     const listener = (ev: ProgressEvent) => {
       send(ev);
       if (ev.type === "done" || ev.type === "error") {
+        clearInterval(heartbeat);
         reply.raw.end();
       }
     };
     channel.on("event", listener);
 
-    req.raw.on("close", () => channel.off("event", listener));
+    req.raw.on("close", () => {
+      clearInterval(heartbeat);
+      channel.off("event", listener);
+    });
   });
 }

@@ -21,6 +21,7 @@ const STATUS_LABELS: Record<string, string> = {
   pending: "Подготовка задания...",
   fetching_sources: "Загрузка источников (Jira / Confluence)...",
   rendering_figma: "Рендер макетов из Figma...",
+  analyzing_code: "Анализирую изменения в MR...",
   calling_llm: "Извлекаю спецификацию из ТЗ...",
   generating_cases: "Генерирую тест-кейсы из спеки...",
   persisting: "Сохранение результата...",
